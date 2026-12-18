@@ -148,7 +148,7 @@ async function exportGif(frames, fps, outPath) {
       '-i', palettePath,
       '-c:v', 'gif',
       '-loop', '0',
-      '-vf', `[0:v]${scaleFilter}[scaled];[scaled][1:v]paletteuse`,
+      '-filter_complex', `[0:v]${scaleFilter}[scaled];[scaled][1:v]paletteuse`,
       outFilePath
     ]);
 
