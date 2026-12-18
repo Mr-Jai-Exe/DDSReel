@@ -6,10 +6,38 @@
   "license": "MIT",
   "private": true,
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "dist": "electron-builder"
   },
   "ffmpeg": null,
+  "build": {
+    "appId": "com.ddsreel.app",
+    "productName": "DDSReel",
+    "directories": {
+      "output": "dist",
+      "buildOutput": "dist"
+    },
+    "win": {
+      "target": [
+        "exe"
+      ],
+      "artifactName": "DDSReelSetup-${version}.exe"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "artifactName": "DDSReel-${version}.dmg"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "artifactName": "DDSReel-${version}.AppImage"
+    }
+  },
   "devDependencies": {
-    "electron": "^45.8.2"
+    "electron": "^45.8.2",
+    "electron-builder": "^24.13.3"
   }
 }
