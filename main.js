@@ -21,7 +21,8 @@ ipcMain.handle('dds:exportMp4', async (event, frames, fps) => {
     filters: [
       { name: 'MP4 Video', extensions: ['mp4'] },
       { name: 'All Files', extensions: ['*'] }
-    ]
+    ],
+    properties: ['showOverwriteConfirmation']
   });
 
   if (!filePath) {
@@ -38,7 +39,8 @@ ipcMain.handle('dds:exportGif', async (event, frames, fps) => {
     filters: [
       { name: 'GIF Animation', extensions: ['gif'] },
       { name: 'All Files', extensions: ['*'] }
-    ]
+    ],
+    properties: ['showOverwriteConfirmation']
   });
 
   if (!filePath) {

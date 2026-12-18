@@ -1,35 +1,10 @@
 const fs = require('fs');
 const path = require('path');
-const { execFileSync, spawn } = require('child_process');
+const { spawn } = require('child_process');
 const os = require('os');
 
 // Resolve package.json relative to this module's location
 const PACKAGE_JSON_PATH = path.resolve(__dirname, '..', 'package.json');
-
-/**
- * Probe ffmpeg for dimensions of a PNG file.
- */
-function probeDimensionsPng(ffmpegPath, pngPath) {
-  try {
-    const output = execFileSync(
-      ffmpegPath + ' -i "' + pngPath + '" -select_streams v:0 ' +
-      '-show_entries stream=width,height -of csv=p=0 -v quiet',
-      [],
-      { maxBuffer: 10 * 1024 * 1024 }
-    ).toString().trim();
-
-    if (!output) return { width: 0, height: 0 };
-
-    const parts = output.split(',').map(s => parseInt(s.trim(), 10));
-    if (parts.length >= 2) {
-      return { width: parts[0], height: parts[1] };
-    }
-    return { width: 0, height: 0 };
-  } catch (err) {
-    console.error('FFmpeg probe failed for ' + pngPath + ':', err.message);
-    return { width: 0, height: 0 };
-  }
-}
 
 /**
  * Run ffmpeg export to MP4 (H.264).
