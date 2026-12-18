@@ -1,7 +1,8 @@
 /**
  * End-to-end smoke test for DDSReel.
  *
- * Exercises app startup, DDS loading, reordered export to MP4, and export to GIF.
+ * Exercises app startup, DDS loading, reordered export to MP4 and GIF (unrotated),
+ * rotated exports (MP4 at 90°, GIF at 270°), and temp-dir cleanup.
  * Requires ffmpeg on PATH and a folder of decodable .dds files. Missing fixtures,
  * startup failures, and export failures all produce a non-zero exit status.
  */
@@ -9,13 +10,16 @@
 const assert = require('assert');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const TEST_FOLDER = process.argv[2] || null;
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const OUTPUT_PATHS = [
   path.join(PROJECT_ROOT, 'test-export.mp4'),
-  path.join(PROJECT_ROOT, 'test-export.gif')
+  path.join(PROJECT_ROOT, 'test-export.gif'),
+  path.join(PROJECT_ROOT, 'test-export-rotated-90.mp4'),
+  path.join(PROJECT_ROOT, 'test-export-rotated-270.gif')
 ];
 
 function findFfmpeg() {
@@ -32,6 +36,13 @@ function findFfmpeg() {
 }
 
 const FFMPEG_PATH = findFfmpeg();
+
+// decode stages PNGs in `ddsreel-*` dirs; encode stages frames in `ddsreel-export-*` dirs.
+function listDdsreelTempDirs() {
+  return fs.readdirSync(os.tmpdir(), { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('ddsreel-'))
+    .map(entry => path.join(os.tmpdir(), entry.name));
+}
 
 function runElectronApp() {
   // The electron npm package exports its platform-specific executable path here.
@@ -88,6 +99,9 @@ function sleep(ms) {
     decode = require(path.join(PROJECT_ROOT, 'main/decode'));
     const encode = require(path.join(PROJECT_ROOT, 'main/encode'));
 
+    // Snapshot pre-existing temp dirs so cleanup assertions only cover dirs this run creates.
+    const preExistingTempDirs = new Set(listDdsreelTempDirs());
+
     console.log(`Test 1: loading DDS folder ${ddsFolder}...`);
     const loadResult = await decode.loadFolder(ddsFolder);
     assert.strictEqual(loadResult.ok, true, loadResult.error || 'DDS folder load failed');
@@ -115,6 +129,33 @@ function sleep(ms) {
     const gifStat = fs.statSync(OUTPUT_PATHS[1]);
     assert.ok(gifStat.size > 0, 'GIF file is empty (0 bytes)');
     console.log(`  ✓ GIF exported successfully (${gifStat.size} bytes)`);
+
+    console.log('\nTest 4: exporting reordered MP4 with rotate=90...');
+    const rotatedMp4Result = await encode.exportMp4(orderedFrames, fps, OUTPUT_PATHS[2], 90);
+    assert.strictEqual(rotatedMp4Result.ok, true, rotatedMp4Result.error || 'Rotated MP4 export failed');
+    const rotatedMp4Stat = fs.statSync(OUTPUT_PATHS[2]);
+    assert.ok(rotatedMp4Stat.size > 0, 'Rotated MP4 file is empty (0 bytes)');
+    console.log(`  ✓ MP4 exported with rotate=90 (${rotatedMp4Stat.size} bytes)`);
+
+    console.log('\nTest 5: exporting reordered GIF with rotate=270...');
+    const rotatedGifResult = await encode.exportGif(orderedFrames, fps, OUTPUT_PATHS[3], 270);
+    assert.strictEqual(rotatedGifResult.ok, true, rotatedGifResult.error || 'Rotated GIF export failed');
+    const rotatedGifStat = fs.statSync(OUTPUT_PATHS[3]);
+    assert.ok(rotatedGifStat.size > 0, 'Rotated GIF file is empty (0 bytes)');
+    console.log(`  ✓ GIF exported with rotate=270 (${rotatedGifStat.size} bytes)`);
+
+    console.log('\nTest 6: verifying temp dir cleanup...');
+    // encode.js removes its ddsreel-export-* dir per export (finally block); none may remain.
+    const leftoverExportDirs = listDdsreelTempDirs().filter(dir =>
+      !preExistingTempDirs.has(dir) && path.basename(dir).startsWith('ddsreel-export-'));
+    assert.deepStrictEqual(leftoverExportDirs, [],
+      'Export temp dirs left behind: ' + leftoverExportDirs.join(', '));
+    // decode.cleanupTempDirs() must remove the staged-PNG dir.
+    decode.cleanupTempDirs();
+    const leftoverDecodeDirs = listDdsreelTempDirs().filter(dir => !preExistingTempDirs.has(dir));
+    assert.deepStrictEqual(leftoverDecodeDirs, [],
+      'Decode temp dirs left behind: ' + leftoverDecodeDirs.join(', '));
+    console.log('  ✓ No leftover ddsreel-* / ddsreel-export-* temp dirs');
 
     console.log('\n=== Smoke Test Complete ===');
   } finally {
