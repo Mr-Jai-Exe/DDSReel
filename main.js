@@ -1,7 +1,18 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
+const decode = require('./main/decode');
 
 ipcMain.handle('app:ready', () => ({ ok: true }));
+
+ipcMain.handle('dds:loadFolder', async (event, folderPath) => {
+  try {
+    const frames = await decode.loadFolder(folderPath);
+    return { ok: true, frames };
+  } catch (err) {
+    console.error('dds:loadFolder error:', err);
+    return { ok: false, frames: [], error: err.message };
+  }
+});
 
 function createWindow() {
   const win = new BrowserWindow({
