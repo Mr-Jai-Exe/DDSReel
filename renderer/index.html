@@ -3,14 +3,65 @@
   <head>
     <meta charset="utf-8" />
     <title>DDSReel</title>
+    <style>
+      body { margin: 0; padding: 20px; font-family: sans-serif; }
+      h1 { margin-bottom: 20px; }
+      .controls { margin-bottom: 20px; display: flex; align-items: center; gap: 10px; }
+      .frame-strip { 
+        overflow-x: auto; 
+        padding-bottom: 10px; 
+        min-height: 100px;
+      }
+      .frame-item {
+        display: inline-block;
+        margin-right: 8px;
+        margin-bottom: 8px;
+        min-width: 80px;
+        text-align: center;
+        vertical-align: top;
+      }
+      .frame-item.active { border: 2px solid #333; }
+      .frame-item img { max-width: 80px; max-height: 80px; }
+      .frame-index { font-size: 11px; margin-top: 3px; color: #666; }
+      .reorder-btn { 
+        display: inline-block; 
+        width: 18px; 
+        height: 18px; 
+        background: #eee; 
+        margin: 0 1px; 
+        text-align: center; 
+        line-height: 18px; 
+        font-size: 12px; 
+        cursor: pointer;
+        border-radius: 3px;
+      }
+      .canvas-container { 
+        border: 1px solid #ccc; 
+        margin-top: 20px; 
+        padding: 10px; 
+        min-height: 200px;
+      }
+      .empty-state { 
+        padding: 40px; 
+        text-align: center; 
+        color: #888; 
+        font-size: 14px;
+      }
+    </style>
   </head>
   <body>
     <h1>DDSReel</h1>
-    <canvas id="preview" width="640" height="360"></canvas>
-    <div id="frame-list"></div>
-    <label>FPS <input id="fps" type="number" value="24" min="1" /></label>
-    <button id="export-mp4">Export MP4</button>
-    <button id="export-gif">Export GIF</button>
+    <div class="controls">
+      <label>Folder <input id="folderPath" type="text" value="" style="width: 300px;" /></label>
+      <button id="loadFolder">Load Folder</button>
+      <label>FPS <input id="fps" type="number" value="24" min="1" style="width: 60px;" /></label>
+      <button id="export-mp4">Export MP4</button>
+      <button id="export-gif">Export GIF</button>
+    </div>
+    <div class="frame-strip" id="frame-list"></div>
+    <div class="canvas-container">
+      <canvas id="preview" width="640" height="360"></canvas>
+    </div>
     <script src="index.js"></script>
   </body>
 </html>
