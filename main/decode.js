@@ -1,11 +1,14 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawn } = require('child_process');
+const { pipeline } = require('stream/promises');
 const os = require('os');
 
 // Resolve package.json relative to this module's location
 // Module is at <project>/main/decode.js, so package.json is at <project>/package.json
 const PACKAGE_JSON_PATH = path.resolve(__dirname, '..', 'package.json');
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const tempDirs = new Set();
 
 /**
  * Natural sort comparison - sorts frame1, frame2, frame10 correctly
@@ -36,29 +39,15 @@ function naturalCompare(a, b) {
   return aSplit.length !== bSplit.length ? aSplit.length - bSplit.length : 0;
 }
 
-/**
- * Probe ffmpeg for DDS width and height using stream info
- * Uses a single-line execFileSync call to avoid parsing issues
- */
-function probeDimensionsSync(ffmpegPath, ddsPath) {
-  try {
-    const output = execFileSync(
-      ffmpegPath + ' -i "' + ddsPath + '" -select_streams v:0 ' +
-      '-show_entries stream=width,height -of csv=p=0 -v quiet',
-      [],
-      { maxBuffer: 10 * 1024 * 1024 }
-    ).toString().trim();
-
-    if (!output) return { width: 0, height: 0 };
-
-    const parts = output.split(',').map(s => parseInt(s.trim(), 10));
-    if (parts.length >= 2) {
-      return { width: parts[0], height: parts[1] };
+/** Remove decoded temporary PNGs that are no longer needed. */
+function cleanupTempDirs() {
+  for (const tempDir of tempDirs) {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+      tempDirs.delete(tempDir);
+    } catch (err) {
+      console.error('Failed to clean up decode temp dir ' + tempDir + ':', err);
     }
-    return { width: 0, height: 0 };
-  } catch (err) {
-    console.error('FFmpeg probe failed for ' + ddsPath + ':', err.message);
-    return { width: 0, height: 0 };
   }
 }
 
@@ -67,95 +56,91 @@ function probeDimensionsSync(ffmpegPath, ddsPath) {
  * Pipes ffmpeg stdout to a file, then parses the PNG header for dimensions.
  */
 async function decodeFrameToPng(ffmpegPath, ddsPath, pngPath) {
-  return new Promise((resolve, reject) => {
-    const ffmpeg = spawn(ffmpegPath, [
-      '-i', ddsPath,
-      '-f', 'image2pipe',
-      '-vcodec', 'png',
-      '-'
-    ]);
+  const ffmpeg = spawn(ffmpegPath, [
+    '-i', ddsPath,
+    '-frames:v', '1',
+    '-f', 'image2pipe',
+    '-vcodec', 'png',
+    '-'
+  ]);
 
-    let stderr = '';
+  let stderr = '';
+  ffmpeg.stderr.on('data', (data) => {
+    stderr += data.toString();
+  });
 
-    ffmpeg.stderr.on('data', (data) => {
-      stderr += data.toString();
-    });
-
-    // Pipe stdout to a write stream that saves to the PNG file
-    const writeStream = fs.createWriteStream(pngPath);
-
-    ffmpeg.stdout.on('data', (data) => {
-      writeStream.write(data);
-    });
-
-    ffmpeg.on('close', (code) => {
-      writeStream.end();
-
-      if (code !== 0) {
-        console.error('ffmpeg exited with code ' + code + ' for ' + ddsPath + ', stderr: ' + stderr.substring(0, 200));
+  const closePromise = new Promise((resolve, reject) => {
+    ffmpeg.once('error', reject);
+    ffmpeg.once('close', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(
+          'ffmpeg exited with code ' + code + ' for ' + ddsPath
+          + (stderr ? ': ' + stderr.substring(0, 500) : '')
+        ));
       }
-
-      // Check if the PNG file was created and has content
-      try {
-        const stat = fs.statSync(pngPath);
-        if (stat.size > 0) {
-          // Parse PNG header to extract width and height
-          // PNG header: 8-byte signature (89 50 4e 47 0d 0a 1a 0a),
-          // width at bytes 16-19 (4 bytes, big-endian),
-          // height at bytes 20-23 (4 bytes, big-endian)
-          const pngData = fs.readFileSync(pngPath);
-          if (pngData.length >= 24 &&
-            pngData[0] === 0x89 && pngData[1] === 0x50 && pngData[2] === 0x4e && pngData[3] === 0x47) {
-            const width = pngData.readInt32BE(16);
-            const height = pngData.readInt32BE(20);
-            resolve({ pngPath, width, height });
-          } else {
-            resolve({ pngPath, width: 0, height: 0 });
-          }
-        } else {
-          resolve({ pngPath, width: 0, height: 0 });
-        }
-      } catch (e) {
-        resolve({ pngPath, width: 0, height: 0 });
-      }
-    });
-
-    ffmpeg.on('error', (err) => {
-      console.error('ffmpeg spawn error for ' + ddsPath + ':', err);
-      reject(err);
     });
   });
+
+  // pipeline applies backpressure and resolves only after the file stream finishes.
+  const writePromise = pipeline(ffmpeg.stdout, fs.createWriteStream(pngPath));
+
+  try {
+    await Promise.all([closePromise, writePromise]);
+
+    const pngData = await fs.promises.readFile(pngPath);
+    if (pngData.length < 24 || !pngData.subarray(0, 8).equals(PNG_SIGNATURE)) {
+      throw new Error('ffmpeg produced an invalid or empty PNG for ' + ddsPath);
+    }
+
+    const width = pngData.readUInt32BE(16);
+    const height = pngData.readUInt32BE(20);
+    if (width === 0 || height === 0) {
+      throw new Error('ffmpeg produced a PNG with invalid dimensions for ' + ddsPath);
+    }
+
+    return { pngPath, width, height };
+  } catch (err) {
+    if (ffmpeg.exitCode === null && !ffmpeg.killed) {
+      ffmpeg.kill();
+    }
+    try {
+      await fs.promises.rm(pngPath, { force: true });
+    } catch (cleanupError) {
+      console.error('Failed to remove incomplete PNG ' + pngPath + ':', cleanupError);
+    }
+    throw err;
+  }
 }
 
 /**
  * Load a folder of .dds files and decode each to a temp PNG.
+ * Corrupt frames are skipped; their errors are returned for display in the renderer.
  *
- * @param {string} folderPath - Path to folder containing .dds files
- * @returns {Promise<Array<{index: number, name: string, pngPath: string, width: number, height: number}>>}
- *         Array of frame metadata, indexed sequentially starting from 0.
- *         Corrupt/undecodable frames are skipped with a console error.
+ * @returns {Promise<{ok: boolean, frames: Array, errors: string[], error?: string}>}
  */
 async function loadFolder(folderPath) {
+  // A new load replaces every previously decoded frame.
+  cleanupTempDirs();
+
   let files;
   try {
-    files = fs.readdir(folderPath);
+    files = fs.readdirSync(folderPath);
   } catch (err) {
     console.error('Failed to read folder ' + folderPath + ':', err);
-    return [];
+    return { ok: false, frames: [], errors: [], error: 'Failed to read folder: ' + err.message };
   }
 
   // Filter .dds files (case-insensitive)
   const ddsFiles = files.filter(f => f.toLowerCase().endsWith('.dds'));
 
   if (ddsFiles.length === 0) {
-    return [];
+    return { ok: true, frames: [], errors: [] };
   }
 
   // Natural sort by filename (frame10 after frame9, not before frame2)
   ddsFiles.sort(naturalCompare);
-
-  // Get temp directory for staged PNGs
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ddsreel-'));
 
   // Get ffmpeg path from package.json config, fallback to 'ffmpeg' on PATH
   const pkg = require(PACKAGE_JSON_PATH);
@@ -163,14 +148,24 @@ async function loadFolder(folderPath) {
 
   // Verify ffmpeg is available
   try {
-    execFileSync(ffmpegPath + ' -version', [], { maxBuffer: 10 * 1024 * 1024 });
+    execFileSync(ffmpegPath, ['-version'], { stdio: 'ignore' });
   } catch (err) {
-    console.error('ffmpeg not found on PATH or configured in package.json. '
-      + 'DDS loading will not work. Place ffmpeg on PATH or set "ffmpeg" in package.json.');
-    return [];
+    const message = 'ffmpeg was not found. Place ffmpeg on PATH or set "ffmpeg" in package.json.';
+    console.error(message, err);
+    return { ok: false, frames: [], errors: [], error: message };
+  }
+
+  let tempDir;
+  try {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ddsreel-'));
+    tempDirs.add(tempDir);
+  } catch (err) {
+    console.error('Failed to create decode temp dir:', err);
+    return { ok: false, frames: [], errors: [], error: 'Failed to create temporary storage: ' + err.message };
   }
 
   const frames = [];
+  const errors = [];
 
   for (let i = 0; i < ddsFiles.length; i++) {
     const name = ddsFiles[i];
@@ -178,26 +173,32 @@ async function loadFolder(folderPath) {
     const pngPath = path.join(tempDir, String(i).padStart(4, '0') + '.png');
 
     try {
-      // Probe dimensions from the DDS file
-      const { width, height } = probeDimensionsSync(ffmpegPath, filePath);
-
-      // Decode the DDS frame to a temp PNG via ffmpeg image2pipe
-      await decodeFrameToPng(ffmpegPath, filePath, pngPath);
-
+      const decoded = await decodeFrameToPng(ffmpegPath, filePath, pngPath);
       frames.push({
         index: i,
         name,
-        pngPath: path.resolve(pngPath),
-        width,
-        height
+        pngPath: path.resolve(decoded.pngPath),
+        width: decoded.width,
+        height: decoded.height
       });
     } catch (err) {
-      console.error('Failed to decode DDS frame "' + name + '":', err);
-      // Skip this frame, continue with the rest
+      const message = 'Failed to decode DDS frame "' + name + '": ' + err.message;
+      console.error(message);
+      errors.push(message);
     }
   }
 
-  return frames;
+  if (frames.length === 0) {
+    cleanupTempDirs();
+    return {
+      ok: false,
+      frames: [],
+      errors,
+      error: 'No DDS frames could be decoded.'
+    };
+  }
+
+  return { ok: true, frames, errors };
 }
 
-module.exports = { loadFolder };
+module.exports = { loadFolder, cleanupTempDirs };

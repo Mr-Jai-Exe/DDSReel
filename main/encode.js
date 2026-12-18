@@ -6,6 +6,27 @@ const os = require('os');
 // Resolve package.json relative to this module's location
 const PACKAGE_JSON_PATH = path.resolve(__dirname, '..', 'package.json');
 
+function runFfmpeg(ffmpegPath, args) {
+  return new Promise((resolve, reject) => {
+    const ffmpeg = spawn(ffmpegPath, args);
+    let stderr = '';
+
+    ffmpeg.stderr.on('data', (data) => {
+      stderr += data.toString();
+    });
+    ffmpeg.once('error', reject);
+    ffmpeg.once('close', (code) => resolve({ code, stderr }));
+  });
+}
+
+function cleanupTempDir(tempDir) {
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch (err) {
+    console.error('Failed to clean up export temp dir ' + tempDir + ':', err);
+  }
+}
+
 /**
  * Run ffmpeg export to MP4 (H.264).
  * -_frames: ordered frame list { pngPath, width, height }
@@ -26,83 +47,45 @@ async function exportMp4(frames, fps, outPath) {
       const srcFrame = frames[i];
       const dstPath = path.join(tempDir, String(i + 1).padStart(4, '0') + '.png');
 
-      // Copy the PNG file to the export staging dir
-      if (fs.existsSync(srcFrame.pngPath)) {
-        fs.copyFileSync(srcFrame.pngPath, dstPath);
-      } else {
+      if (!fs.existsSync(srcFrame.pngPath)) {
         console.error('Source PNG not found: ' + srcFrame.pngPath);
         return { ok: false, error: 'Source PNG not found: ' + srcFrame.pngPath };
       }
+      fs.copyFileSync(srcFrame.pngPath, dstPath);
     }
 
     // Get ffmpeg path from package.json config, fallback to 'ffmpeg' on PATH
     const pkg = require(PACKAGE_JSON_PATH);
     const ffmpegPath = pkg.ffmpeg || 'ffmpeg';
 
-    // Get dimensions from the first frame; handle odd dimensions with scale filter
+    // Pad/crop up to even dimensions for H.264 yuv420p
     const firstFrame = frames[0];
-    let width = firstFrame.width || 0;
-    let height = firstFrame.height || 0;
-
-    // Pad/crop to even dimensions for H.264 yuv420p
-    const evenWidth = Math.floor(width / 2) * 2;
-    const evenHeight = Math.floor(height / 2) * 2;
+    const evenWidth = Math.ceil((firstFrame.width || 0) / 2) * 2;
+    const evenHeight = Math.ceil((firstFrame.height || 0) / 2) * 2;
     const scaleFilter = `${evenWidth}:${evenHeight}`;
-
     const outFilePath = outPath || path.join(__dirname, '..', 'export.mp4');
 
-    return new Promise((resolve, reject) => {
-      const ffmpeg = spawn(ffmpegPath, [
-        '-framerate', String(fps),
-        '-i', path.join(tempDir, '%04d.png'),
-        '-c:v', 'libx264',
-        '-pix_fmt', 'yuv420p',
-        '-vf', `scale=${scaleFilter}`,
-        outFilePath
-      ]);
+    const { code, stderr } = await runFfmpeg(ffmpegPath, [
+      '-y',
+      '-framerate', String(fps),
+      '-i', path.join(tempDir, '%04d.png'),
+      '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
+      '-vf', `scale=${scaleFilter}`,
+      outFilePath
+    ]);
 
-      let stderr = '';
-      ffmpeg.stderr.on('data', (data) => {
-        stderr += data.toString();
-      });
-
-      ffmpeg.on('close', (code) => {
-        // Clean up temp dir
-        try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
-        } catch (e) {
-          console.error('Failed to clean up export temp dir:', e);
-        }
-
-        if (code === 0) {
-          resolve({ ok: true, output: outFilePath });
-        } else {
-          console.error('ffmpeg exited with code ' + code + ' for MP4, stderr: ' + stderr.substring(0, 500));
-          resolve({ ok: false, error: 'ffmpeg failed', stderr });
-        }
-      });
-
-      ffmpeg.on('error', (err) => {
-        // Clean up temp dir on error
-        try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
-        } catch (e) {
-          console.error('Failed to clean up export temp dir on error:', e);
-        }
-        reject(err);
-      });
-    });
-  } catch (err) {
-    // Clean up if temp dir was created
-    if (tempDir && fs.existsSync(tempDir)) {
-      try {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      } catch (e) {
-        console.error('Failed to clean up temp dir:', e);
-      }
+    if (code !== 0) {
+      console.error('ffmpeg exited with code ' + code + ' for MP4, stderr: ' + stderr.substring(0, 500));
+      return { ok: false, error: 'ffmpeg failed', stderr };
     }
+
+    return { ok: true, output: outFilePath };
+  } catch (err) {
     console.error('exportMp4 error:', err);
     return { ok: false, error: err.message };
+  } finally {
+    cleanupTempDir(tempDir);
   }
 }
 
@@ -127,95 +110,60 @@ async function exportGif(frames, fps, outPath) {
       const srcFrame = frames[i];
       const dstPath = path.join(tempDir, String(i + 1).padStart(4, '0') + '.png');
 
-      if (fs.existsSync(srcFrame.pngPath)) {
-        fs.copyFileSync(srcFrame.pngPath, dstPath);
-      } else {
+      if (!fs.existsSync(srcFrame.pngPath)) {
         console.error('Source PNG not found: ' + srcFrame.pngPath);
         return { ok: false, error: 'Source PNG not found: ' + srcFrame.pngPath };
       }
+      fs.copyFileSync(srcFrame.pngPath, dstPath);
     }
 
     // Get ffmpeg path from package.json config, fallback to 'ffmpeg' on PATH
     const pkg = require(PACKAGE_JSON_PATH);
     const ffmpegPath = pkg.ffmpeg || 'ffmpeg';
 
-    // Get dimensions from the first frame; handle odd dimensions
     const firstFrame = frames[0];
-    let width = firstFrame.width || 0;
-    let height = firstFrame.height || 0;
-
-    // Scale to even dimensions for palettegen
-    const evenWidth = Math.floor(width / 2) * 2;
-    const evenHeight = Math.floor(height / 2) * 2;
-
+    const evenWidth = Math.ceil((firstFrame.width || 0) / 2) * 2;
+    const evenHeight = Math.ceil((firstFrame.height || 0) / 2) * 2;
+    const scaleFilter = `scale=${evenWidth}:${evenHeight}`;
     const outFilePath = outPath || path.join(__dirname, '..', 'export.gif');
 
-    return new Promise((resolve, reject) => {
-      // First pass: generate palette from the first frame (or all frames)
-      const ffmpeg1 = spawn(ffmpegPath, [
-        '-framerate', String(fps),
-        '-i', path.join(tempDir, '%04d.png'),
-        '-vf', 'palettegen',
-        '-o', palettePath
-      ]);
+    const firstPass = await runFfmpeg(ffmpegPath, [
+      '-y',
+      '-framerate', String(fps),
+      '-i', path.join(tempDir, '%04d.png'),
+      '-vf', `${scaleFilter},palettegen`,
+      palettePath
+    ]);
 
-      let stderr1 = '';
-      ffmpeg1.stderr.on('data', (data) => {
-        stderr1 += data.toString();
-      });
-
-      ffmpeg1.on('close', (code1) => {
-        if (code1 !== 0) {
-          console.error('First pass ffmpeg (palettegen) exited with code ' + code1 + ', stderr: ' + stderr1.substring(0, 500));
-          // Clean up
-          try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (e) { console.error('Cleanup error:', e); }
-          return resolve({ ok: false, error: 'palettegen failed' });
-        }
-
-        // Second pass: use palette to create GIF
-        const filter = `paletteuse=${palettePath}`;
-        const ffmpeg2 = spawn(ffmpegPath, [
-          '-framerate', String(fps),
-          '-i', path.join(tempDir, '%04d.png'),
-          '-c:v', 'gif',
-          '-loop', '0',
-          '-vf', filter
-        ]);
-
-        let stderr2 = '';
-        ffmpeg2.stderr.on('data', (data) => {
-          stderr2 += data.toString();
-        });
-
-        ffmpeg2.on('close', (code2) => {
-          // Clean up temp dir
-          try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (e) { console.error('Cleanup error:', e); }
-
-          if (code2 === 0) {
-            resolve({ ok: true, output: outFilePath });
-          } else {
-            console.error('Second pass ffmpeg (paletteuse) exited with code ' + code2 + ', stderr: ' + stderr2.substring(0, 500));
-            resolve({ ok: false, error: 'paletteuse failed' });
-          }
-        });
-
-        ffmpeg2.on('error', (err) => {
-          try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (e) { console.error('Cleanup error:', e); }
-          reject(err);
-        });
-      });
-
-      ffmpeg1.on('error', (err) => {
-        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (e) { console.error('Cleanup error:', e); }
-        reject(err);
-      });
-    });
-  } catch (err) {
-    if (tempDir && fs.existsSync(tempDir)) {
-      try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (e) { console.error('Cleanup error:', e); }
+    if (firstPass.code !== 0) {
+      console.error('First pass ffmpeg (palettegen) exited with code ' + firstPass.code
+        + ', stderr: ' + firstPass.stderr.substring(0, 500));
+      return { ok: false, error: 'palettegen failed', stderr: firstPass.stderr };
     }
+
+    const secondPass = await runFfmpeg(ffmpegPath, [
+      '-y',
+      '-framerate', String(fps),
+      '-i', path.join(tempDir, '%04d.png'),
+      '-i', palettePath,
+      '-c:v', 'gif',
+      '-loop', '0',
+      '-vf', `[0:v]${scaleFilter}[scaled];[scaled][1:v]paletteuse`,
+      outFilePath
+    ]);
+
+    if (secondPass.code !== 0) {
+      console.error('Second pass ffmpeg (paletteuse) exited with code ' + secondPass.code
+        + ', stderr: ' + secondPass.stderr.substring(0, 500));
+      return { ok: false, error: 'paletteuse failed', stderr: secondPass.stderr };
+    }
+
+    return { ok: true, output: outFilePath };
+  } catch (err) {
     console.error('exportGif error:', err);
     return { ok: false, error: err.message };
+  } finally {
+    cleanupTempDir(tempDir);
   }
 }
 

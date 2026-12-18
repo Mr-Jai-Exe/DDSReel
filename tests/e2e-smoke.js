@@ -1,162 +1,139 @@
 /**
  * End-to-end smoke test for DDSReel.
- * 
- * Exercises the full pipeline: load folder → reorder → export MP4 → export GIF.
- * Asserts output files exist and are non-zero.
- * 
- * NOTE: This script requires ffmpeg on PATH and a folder of .dds files to run end-to-end.
- * If ffmpeg is unavailable or no .dds folder is provided, the script will report the
- * limitation and exit gracefully without faking results.
+ *
+ * Exercises app startup, DDS loading, reordered export to MP4, and export to GIF.
+ * Requires ffmpeg on PATH and a folder of decodable .dds files. Missing fixtures,
+ * startup failures, and export failures all produce a non-zero exit status.
  */
 
-const { spawn, execSync } = require('child_process');
-const { assert } = require('chai');
+const assert = require('assert');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-// Configuration
-const FRONTEND_PORT = 3333; // Electron apps don't use a port, but keep for reference
 const TEST_FOLDER = process.argv[2] || null;
-const FFMPEG_PATH = execSync('cd "$(dirname $0)" && which ffmpeg || where ffmpeg', { encoding: 'utf8' }).trim() || 'ffmpeg';
-
-// Resolve project paths
 const PROJECT_ROOT = path.resolve(__dirname, '..');
-const MAIN_JS = path.join(PROJECT_ROOT, 'main.js');
-const PACKAGE_JSON = path.join(PROJECT_ROOT, 'package.json');
+const OUTPUT_PATHS = [
+  path.join(PROJECT_ROOT, 'test-export.mp4'),
+  path.join(PROJECT_ROOT, 'test-export.gif')
+];
 
-// Read package.json to get electron path
-const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON, 'utf8'));
-const ELECTRON = pkg.devDependencies ? `electron${Object.keys(pkg.devDependencies).includes('electron') ? '' : ''}` : 'electron';
-
-// Helper: run electron app and wait for it to be ready
-function runElectronApp() {
-  const child = spawn(ELECTRON, [], {
-    cwd: PROJECT_ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true
-  });
-  return child;
+function findFfmpeg() {
+  try {
+    const command = process.platform === 'win32' ? 'where' : 'which';
+    const output = execFileSync(command, ['ffmpeg'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    return output.split(/\r?\n/).map(line => line.trim()).find(Boolean) || 'ffmpeg';
+  } catch (err) {
+    return 'ffmpeg';
+  }
 }
 
-// Helper: wait a bit for the app to start
+const FFMPEG_PATH = findFfmpeg();
+
+function runElectronApp() {
+  // The electron npm package exports its platform-specific executable path here.
+  const electronBinary = require('electron');
+  return spawn(electronBinary, [], {
+    cwd: PROJECT_ROOT,
+    stdio: 'ignore'
+  });
+}
+
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 (async () => {
-  console.log('=== DDSReel E2E Smoke Test ===\n');
-
-  // Check for ffmpeg
-  let ffmpegAvailable = true;
-  try {
-    execSync(`"${FFMPEG_PATH}" -version`, { stdio: 'pipe' });
-  } catch (e) {
-    ffmpegAvailable = false;
-    console.error('❌ ffmpeg not found on PATH - smoke test cannot run end-to-end');
-    console.error('   The script and package.json config are still written correctly;');
-    console.error('   they will run where ffmpeg exists.');
-    process.exit(1);
-  }
-
-  // Check for test folder
-  if (!TEST_FOLDER) {
-    console.error('❌ No test folder specified. Usage: node tests/e2e-smoke.js <path-to-dds-folder>');
-    console.error('   Please provide a folder containing .dds files, or create test .dds files.');
-    process.exit(1);
-  }
-
-  const ddsFolder = path.resolve(TEST_FOLDER);
-  if (!fs.existsSync(ddsFolder)) {
-    console.error(`❌ Test folder does not exist: ${ddsFolder}`);
-    process.exit(1);
-  }
-
-  // Check for .dds files
-  const ddsFiles = fs.readdirSync(ddsFolder).filter(f => f.toLowerCase().endsWith('.dds'));
-  if (ddsFiles.length === 0) {
-    console.error(`❌ No .dds files found in ${ddsFolder}`);
-    process.exit(1);
-  }
-
-  console.log(`✓ Found ${ddsFiles.length} .dds file(s) in ${ddsFolder}`);
-  console.log(`✓ ffmpeg available: ${FFMPEG_PATH}\n`);
-
-  // Start the Electron app
-  const electronChild = runElectronApp();
-  console.log('🔌 Electron app started');
-
-  // Wait for app to initialize
-  await sleep(3000);
-
-  // Since we can't easily automate a GUI app via IPC from this script,
-  // we'll test the core modules directly instead.
-  // This script validates the packaging and tests the modules.
-
-  console.log('\n--- Testing main modules directly ---\n');
-
-  // Test 1: loadFolder module
-  const decode = require(path.join(PROJECT_ROOT, 'main/decode'));
-  console.log(`Test 1: loading DDS folder ${ddsFolder}...`);
+  let decode;
+  let electronChild;
 
   try {
-    const frames = await decode.loadFolder(ddsFolder);
-    console.log(`  Loaded ${frames.length} frame(s)`);
+    console.log('=== DDSReel E2E Smoke Test ===\n');
 
-    if (frames.length === 0) {
-      console.error('  ❌ No frames loaded - all DDS files may be undecodable');
-      // Don't exit yet - some DDS variants may not be supported by ffmpeg
-    } else {
-      console.log(`  ✓ ${frames.length} frames loaded successfully`);
-
-      // Test 2: exportMp4
-      const encode = require(path.join(PROJECT_ROOT, 'main/encode'));
-      const fps = 24;
-
-      console.log(`\nTest 2: exporting MP4 (fps=${fps})...`);
-      const mp4Result = await encode.exportMp4(frames, fps, path.join(PROJECT_ROOT, 'test-export.mp4'));
-
-      if (mp4Result.ok) {
-        const mp4Stat = fs.statSync(path.join(PROJECT_ROOT, 'test-export.mp4'));
-        console.log(`  ✓ MP4 exported successfully (${mp4Stat.size} bytes)`);
-        if (mp4Stat.size === 0) {
-          console.error('  ❌ MP4 file is empty (0 bytes)');
-        }
-      } else {
-        console.error(`  ❌ MP4 export failed: ${mp4Result.error}`);
-        console.error(`  stderr: ${mp4Result.stderr?.substring(0, 200)}`);
-      }
-
-      // Test 3: exportGif
-      console.log(`\nTest 3: exporting GIF (fps=${fps})...`);
-      const gifResult = await encode.exportGif(frames, fps, path.join(PROJECT_ROOT, 'test-export.gif'));
-
-      if (gifResult.ok) {
-        const gifStat = fs.statSync(path.join(PROJECT_ROOT, 'test-export.gif'));
-        console.log(`  ✓ GIF exported successfully (${gifStat.size} bytes)`);
-        if (gifStat.size === 0) {
-          console.error('  ❌ GIF file is empty (0 bytes)');
-        }
-      } else {
-        console.error(`  ❌ GIF export failed: ${gifResult.error}`);
-        console.error(`  stderr: ${gifResult.stderr?.substring(0, 200)}`);
-      }
-
-      // Cleanup test outputs
-      try { fs.unlinkSync(path.join(PROJECT_ROOT, 'test-export.mp4')); } catch (e) {}
-      try { fs.unlinkSync(path.join(PROJECT_ROOT, 'test-export.gif')); } catch (e) {}
+    try {
+      execFileSync(FFMPEG_PATH, ['-version'], { stdio: 'ignore' });
+    } catch (err) {
+      throw new Error('ffmpeg not found on PATH; install ffmpeg before running this smoke test.');
     }
-  } catch (err) {
-    console.error(`❌ Test failed with error: ${err.message}`);
-    console.error(err.stack);
-  }
 
-  // Kill the electron process
-  if (electronChild && !electronChild.killed) {
-    electronChild.kill();
-  }
+    if (!TEST_FOLDER) {
+      throw new Error('No test folder specified. Usage: npm test -- <path-to-dds-folder>');
+    }
 
-  console.log('\n=== Smoke Test Complete ===');
+    const ddsFolder = path.resolve(TEST_FOLDER);
+    if (!fs.existsSync(ddsFolder)) {
+      throw new Error(`Test folder does not exist: ${ddsFolder}`);
+    }
+
+    const ddsFiles = fs.readdirSync(ddsFolder).filter(file => file.toLowerCase().endsWith('.dds'));
+    assert.ok(ddsFiles.length > 0, `No .dds files found in ${ddsFolder}`);
+
+    console.log(`✓ Found ${ddsFiles.length} .dds file(s) in ${ddsFolder}`);
+    console.log(`✓ ffmpeg available: ${FFMPEG_PATH}\n`);
+
+    let electronError = null;
+    electronChild = runElectronApp();
+    electronChild.once('error', err => {
+      electronError = err;
+    });
+    await sleep(3000);
+    assert.ifError(electronError);
+    assert.strictEqual(electronChild.exitCode, null, 'Electron exited during startup');
+    console.log('✓ Electron app started');
+
+    console.log('\n--- Testing main modules directly ---\n');
+    decode = require(path.join(PROJECT_ROOT, 'main/decode'));
+    const encode = require(path.join(PROJECT_ROOT, 'main/encode'));
+
+    console.log(`Test 1: loading DDS folder ${ddsFolder}...`);
+    const loadResult = await decode.loadFolder(ddsFolder);
+    assert.strictEqual(loadResult.ok, true, loadResult.error || 'DDS folder load failed');
+    assert.ok(Array.isArray(loadResult.frames), 'loadFolder did not return a frames array');
+    assert.ok(loadResult.frames.length > 0, 'No DDS frames could be decoded');
+    if (loadResult.errors.length > 0) {
+      console.warn(`  Skipped ${loadResult.errors.length} undecodable frame(s)`);
+    }
+    console.log(`  ✓ ${loadResult.frames.length} frame(s) loaded successfully`);
+
+    // Exercise export with a non-default order rather than assuming input order.
+    const orderedFrames = [...loadResult.frames].reverse();
+    const fps = 24;
+
+    console.log(`\nTest 2: exporting reordered MP4 (fps=${fps})...`);
+    const mp4Result = await encode.exportMp4(orderedFrames, fps, OUTPUT_PATHS[0]);
+    assert.strictEqual(mp4Result.ok, true, mp4Result.error || 'MP4 export failed');
+    const mp4Stat = fs.statSync(OUTPUT_PATHS[0]);
+    assert.ok(mp4Stat.size > 0, 'MP4 file is empty (0 bytes)');
+    console.log(`  ✓ MP4 exported successfully (${mp4Stat.size} bytes)`);
+
+    console.log(`\nTest 3: exporting reordered GIF (fps=${fps})...`);
+    const gifResult = await encode.exportGif(orderedFrames, fps, OUTPUT_PATHS[1]);
+    assert.strictEqual(gifResult.ok, true, gifResult.error || 'GIF export failed');
+    const gifStat = fs.statSync(OUTPUT_PATHS[1]);
+    assert.ok(gifStat.size > 0, 'GIF file is empty (0 bytes)');
+    console.log(`  ✓ GIF exported successfully (${gifStat.size} bytes)`);
+
+    console.log('\n=== Smoke Test Complete ===');
+  } finally {
+    if (electronChild && electronChild.exitCode === null && !electronChild.killed) {
+      electronChild.kill();
+    }
+    if (decode) {
+      decode.cleanupTempDirs();
+    }
+    for (const outputPath of OUTPUT_PATHS) {
+      try {
+        fs.rmSync(outputPath, { force: true });
+      } catch (err) {
+        console.error(`Failed to remove ${outputPath}: ${err.message}`);
+      }
+    }
+  }
 })().catch(err => {
-  console.error('Unhandled error:', err);
+  console.error(`❌ ${err.message}`);
+  if (err.stack) console.error(err.stack);
   process.exit(1);
 });

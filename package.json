@@ -7,19 +7,19 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "test": "node tests/e2e-smoke.js"
   },
   "ffmpeg": null,
   "build": {
     "appId": "com.ddsreel.app",
     "productName": "DDSReel",
     "directories": {
-      "output": "dist",
-      "buildOutput": "dist"
+      "output": "dist"
     },
     "win": {
       "target": [
-        "exe"
+        "nsis"
       ],
       "artifactName": "DDSReelSetup-${version}.exe"
     },

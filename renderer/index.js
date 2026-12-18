@@ -11,6 +11,9 @@ window.addEventListener('load', async () => {
   const fpsInput = document.getElementById('fps');
   const folderPathInput = document.getElementById('folderPath');
   const loadFolderBtn = document.getElementById('loadFolder');
+  const exportMp4Btn = document.getElementById('export-mp4');
+  const exportGifBtn = document.getElementById('export-gif');
+  const statusText = document.getElementById('status');
 
   /**
    * Initialize orderedIndices based on current frame count.
@@ -20,6 +23,13 @@ window.addEventListener('load', async () => {
     orderedIndices = frames.length > 0
       ? Array.from({ length: frames.length }, (_, i) => i)
       : [];
+  }
+
+  function setBusy(isBusy, message) {
+    loadFolderBtn.disabled = isBusy;
+    exportMp4Btn.disabled = isBusy;
+    exportGifBtn.disabled = isBusy;
+    if (message !== undefined) statusText.textContent = message;
   }
 
   /**
@@ -97,7 +107,6 @@ window.addEventListener('load', async () => {
   function selectFrame(pos) {
     selectedPos = pos;
     renderFrames();
-    updateCanvasPreview();
   }
 
   /**
@@ -116,7 +125,6 @@ window.addEventListener('load', async () => {
     // select it (or keep selection on the moved frame)
     selectedPos = pos - 1;
     renderFrames();
-    window.ddsreel.setOrder?.(orderedIndices);
   }
 
   /**
@@ -134,7 +142,6 @@ window.addEventListener('load', async () => {
     // After swap, the frame that moved down is now at pos+1
     selectedPos = pos + 1;
     renderFrames();
-    window.ddsreel.setOrder?.(orderedIndices);
   }
 
   /**
@@ -190,20 +197,6 @@ window.addEventListener('load', async () => {
   }
 
   /**
-   * Set the order of frames via IPC or local state.
-   * Task 4 will wire the IPC handler; for now we store locally.
-   * @param {number[]} indices - ordered indices permutation [0,1,2,...,n-1]
-   */
-  window.ddsreel = window.ddsreel || {};
-  window.ddsreel.setOrder = window.ddsreel.setOrder || function(indices) {
-    // Store locally; Task 4 will replace with real IPC
-    orderedIndices = [...indices];
-    initOrderedIndices();
-    renderFrames();
-    console.log('Order set locally:', indices);
-  };
-
-  /**
    * Load a folder of .dds files via the Task 2 bridge.
    * Calls window.ddsreel.loadFolder(folderPath) and renders the result.
    */
@@ -214,17 +207,43 @@ window.addEventListener('load', async () => {
       return;
     }
 
+    setBusy(true, 'Loading frames…');
     try {
       const result = await window.ddsreel.loadFolder(folderPath);
-      frames = result || [];
+      const frameErrors = result && Array.isArray(result.errors) ? result.errors : [];
+
+      if (!result || !result.ok) {
+        const summary = result && result.error ? result.error : 'Failed to load folder.';
+        frames = [];
+        initOrderedIndices();
+        selectedPos = 0;
+        renderFrames();
+        statusText.textContent = summary;
+        alert([summary, ...frameErrors].join('\n'));
+        return;
+      }
+
+      frames = result.frames || [];
       initOrderedIndices();
       selectedPos = 0;
       renderFrames();
+
+      if (frameErrors.length > 0) {
+        statusText.textContent = `Loaded ${frames.length} frame(s); skipped ${frameErrors.length}.`;
+        alert('Some frames could not be decoded:\n' + frameErrors.join('\n'));
+      } else {
+        statusText.textContent = `Loaded ${frames.length} frame(s).`;
+      }
     } catch (err) {
       console.error('Failed to load folder:', err);
       frames = [];
-      updateFPS(24);
+      initOrderedIndices();
+      selectedPos = 0;
       renderFrames();
+      statusText.textContent = 'Failed to load folder.';
+      alert('Failed to load folder: ' + err.message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -249,36 +268,62 @@ window.addEventListener('load', async () => {
   });
 
   // Export MP4 button
-  document.getElementById('export-mp4').addEventListener('click', async () => {
+  exportMp4Btn.addEventListener('click', async () => {
     if (frames.length === 0) {
       alert('No frames loaded. Load a .dds folder first.');
       return;
     }
+
     // Re-stage frames in orderedIndices order for export
     const orderedFrames = orderedIndices.map(i => frames[i]);
     const fpsVal = Math.max(1, Math.min(120, parseInt(fpsInput.value, 10) || 24));
-    const result = await window.ddsreel.exportMp4(orderedFrames, fpsVal);
-    if (result.ok) {
-      alert('MP4 exported successfully to ' + result.output);
-    } else {
-      alert('MP4 export failed: ' + (result.error || 'unknown error'));
+    setBusy(true, 'Exporting MP4…');
+    try {
+      const result = await window.ddsreel.exportMp4(orderedFrames, fpsVal);
+      if (result && result.ok) {
+        statusText.textContent = 'MP4 exported successfully.';
+        alert('MP4 exported successfully to ' + result.output);
+      } else {
+        const message = result && result.error ? result.error : 'unknown error';
+        statusText.textContent = 'MP4 export failed.';
+        alert('MP4 export failed: ' + message);
+      }
+    } catch (err) {
+      console.error('MP4 export failed:', err);
+      statusText.textContent = 'MP4 export failed.';
+      alert('MP4 export failed: ' + err.message);
+    } finally {
+      setBusy(false);
     }
   });
 
   // Export GIF button
-  document.getElementById('export-gif').addEventListener('click', async () => {
+  exportGifBtn.addEventListener('click', async () => {
     if (frames.length === 0) {
       alert('No frames loaded. Load a .dds folder first.');
       return;
     }
+
     // Re-stage frames in orderedIndices order for export
     const orderedFrames = orderedIndices.map(i => frames[i]);
     const fpsVal = Math.max(1, Math.min(120, parseInt(fpsInput.value, 10) || 24));
-    const result = await window.ddsreel.exportGif(orderedFrames, fpsVal);
-    if (result.ok) {
-      alert('GIF exported successfully to ' + result.output);
-    } else {
-      alert('GIF export failed: ' + (result.error || 'unknown error'));
+    setBusy(true, 'Exporting GIF…');
+    try {
+      const result = await window.ddsreel.exportGif(orderedFrames, fpsVal);
+      if (result && result.ok) {
+        statusText.textContent = 'GIF exported successfully.';
+        alert('GIF exported successfully to ' + result.output);
+      } else {
+        const message = result && result.error ? result.error : 'unknown error';
+        statusText.textContent = 'GIF export failed.';
+        alert('GIF export failed: ' + message);
+      }
+    } catch (err) {
+      console.error('GIF export failed:', err);
+      statusText.textContent = 'GIF export failed.';
+      alert('GIF export failed: ' + err.message);
+    } finally {
+      setBusy(false);
     }
   });
 

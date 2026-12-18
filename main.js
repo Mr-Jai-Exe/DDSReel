@@ -3,52 +3,57 @@ const path = require('path');
 const decode = require('./main/decode');
 const encode = require('./main/encode');
 
-ipcMain.handle('app:ready', () => ({ ok: true }));
-
 ipcMain.handle('dds:loadFolder', async (event, folderPath) => {
   try {
-    const frames = await decode.loadFolder(folderPath);
-    return { ok: true, frames };
+    return await decode.loadFolder(folderPath);
   } catch (err) {
     console.error('dds:loadFolder error:', err);
-    return { ok: false, frames: [], error: err.message };
+    return { ok: false, frames: [], errors: [], error: err.message };
   }
 });
 
 ipcMain.handle('dds:exportMp4', async (event, frames, fps) => {
-  const { filePath } = await dialog.showSaveDialog({
-    defaultPath: 'export.mp4',
-    filters: [
-      { name: 'MP4 Video', extensions: ['mp4'] },
-      { name: 'All Files', extensions: ['*'] }
-    ],
-    properties: ['showOverwriteConfirmation']
-  });
+  try {
+    const { filePath } = await dialog.showSaveDialog({
+      defaultPath: 'export.mp4',
+      filters: [
+        { name: 'MP4 Video', extensions: ['mp4'] },
+        { name: 'All Files', extensions: ['*'] }
+      ],
+      properties: ['showOverwriteConfirmation']
+    });
 
-  if (!filePath) {
-    return { ok: false, error: 'User cancelled save dialog' };
+    if (!filePath) {
+      return { ok: false, error: 'User cancelled save dialog' };
+    }
+
+    return await encode.exportMp4(frames, fps, filePath);
+  } catch (err) {
+    console.error('dds:exportMp4 error:', err);
+    return { ok: false, error: err.message };
   }
-
-  const result = await encode.exportMp4(frames, fps, filePath);
-  return result;
 });
 
 ipcMain.handle('dds:exportGif', async (event, frames, fps) => {
-  const { filePath } = await dialog.showSaveDialog({
-    defaultPath: 'export.gif',
-    filters: [
-      { name: 'GIF Animation', extensions: ['gif'] },
-      { name: 'All Files', extensions: ['*'] }
-    ],
-    properties: ['showOverwriteConfirmation']
-  });
+  try {
+    const { filePath } = await dialog.showSaveDialog({
+      defaultPath: 'export.gif',
+      filters: [
+        { name: 'GIF Animation', extensions: ['gif'] },
+        { name: 'All Files', extensions: ['*'] }
+      ],
+      properties: ['showOverwriteConfirmation']
+    });
 
-  if (!filePath) {
-    return { ok: false, error: 'User cancelled save dialog' };
+    if (!filePath) {
+      return { ok: false, error: 'User cancelled save dialog' };
+    }
+
+    return await encode.exportGif(frames, fps, filePath);
+  } catch (err) {
+    console.error('dds:exportGif error:', err);
+    return { ok: false, error: err.message };
   }
-
-  const result = await encode.exportGif(frames, fps, filePath);
-  return result;
 });
 
 function createWindow() {
@@ -69,6 +74,10 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('will-quit', () => {
+  decode.cleanupTempDirs();
 });
 
 app.on('window-all-closed', () => {
