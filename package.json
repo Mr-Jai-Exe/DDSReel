@@ -4,6 +4,7 @@
   "description": "Load .dds frame sequences, preview, reorder, and export to MP4/GIF via ffmpeg.",
   "main": "main.js",
   "license": "MIT",
+  "author": "DDSReel <opensource@ddsreel.app>",
   "private": true,
   "scripts": {
     "start": "electron .",
@@ -14,10 +15,12 @@
   "build": {
     "appId": "com.ddsreel.app",
     "productName": "DDSReel",
+    "icon": "build/icon.png",
     "directories": {
       "output": "dist"
     },
     "win": {
+      "icon": "build/icon.png",
       "target": [
         "nsis"
       ],
