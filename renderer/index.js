@@ -1,9 +1,11 @@
 window.addEventListener('load', async () => {
   // State
-  let frames = [];                        // frames array from loadFolder: { index, name, pngPath, width, height }
-  let selectedPos = 0;                    // position within orderedIndices
-  let fps = 24;
-  let orderedIndices = [];                // permutation of [0,1,2,...,n-1] showing current display order
+  let frames = [];                  // frames from loadFolder: { index, name, pngPath, width, height }
+  let orderedIndices = [];          // permutation of frame positions = current display order
+  let selectedPos = 0;              // display position of the frame shown in the canvas
+  let rotate = 0;                   // 0 | 90 | 180 | 270 — applied to preview and export
+  let dragFromPos = null;           // display position currently being dragged
+  let dragOverEl = null;            // frame item currently highlighted as drop target
 
   const canvas = document.getElementById('preview');
   const ctx = canvas.getContext('2d');
@@ -14,172 +16,143 @@ window.addEventListener('load', async () => {
   const exportMp4Btn = document.getElementById('export-mp4');
   const exportGifBtn = document.getElementById('export-gif');
   const statusText = document.getElementById('status');
+  const rotateSelect = document.getElementById('rotate');
+  const busyOverlay = document.querySelector('.busy-overlay');
+  const busyIndicator = document.querySelector('.busy-indicator');
 
-  /**
-   * Initialize orderedIndices based on current frame count.
-   * If frames are already loaded, rebuild from their count.
-   */
-  function initOrderedIndices() {
-    orderedIndices = frames.length > 0
-      ? Array.from({ length: frames.length }, (_, i) => i)
-      : [];
-  }
+  // -- Busy state --
 
   function setBusy(isBusy, message) {
     loadFolderBtn.disabled = isBusy;
     exportMp4Btn.disabled = isBusy;
     exportGifBtn.disabled = isBusy;
+    busyOverlay.hidden = !isBusy;
+    busyIndicator.hidden = !isBusy;
     if (message !== undefined) statusText.textContent = message;
   }
 
-  /**
-   * Render the frame strip and canvas preview based on current state.
-   * Called whenever frames, selection, or order changes.
-   */
+  // -- Frame strip + drag-and-drop reorder --
+
   function renderFrames() {
     frameListDiv.innerHTML = '';
 
     if (frames.length === 0) {
-      frameListDiv.innerHTML = '<p class="empty-state">No .dds files loaded. Enter a folder path and click "Load Folder".</p>';
+      const empty = document.createElement('p');
+      empty.className = 'empty-state';
+      empty.textContent = 'No .dds files loaded. Enter a folder path and click "Load Folder".';
+      frameListDiv.appendChild(empty);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
 
-    // Create a frame item for each position in the ordered indices
     orderedIndices.forEach((framePos, displayPos) => {
       const frame = frames[framePos];
       if (!frame) return;
 
       const item = document.createElement('div');
-      item.className = `frame-item${selectedPos === displayPos ? ' active' : ''}`;
-      item.dataset.displayPos = displayPos;
-      item.dataset.framePos = framePos;
+      item.className = 'frame-item' + (selectedPos === displayPos ? ' active' : '');
+      item.draggable = true;
+      item.dataset.displayPos = String(displayPos);
+      item.dataset.framePos = String(framePos);
 
-      // Thumbnail image
       const img = document.createElement('img');
       img.src = frame.pngPath;
-      img.alt = `${frame.name} (frame ${frame.index})`;
-      img.onload = () => { /* thumbnail loaded */ };
-      img.onerror = () => {
-        img.src = '';
-        img.alt = 'Failed to load';
-      };
-      img.width = 64; // thumbnail width
+      img.alt = frame.name;
+      img.draggable = false; // let the item, not the thumbnail, be the drag source
+      img.width = 64;
 
-      // Frame index label
-      const indexSpan = document.createElement('span');
-      indexSpan.className = 'frame-index';
-      indexSpan.textContent = `Idx ${frame.index}`;
+      const label = document.createElement('span');
+      label.className = 'frame-index';
+      label.textContent = frame.name;
 
-      // Up reorder button
-      const upBtn = document.createElement('span');
-      upBtn.className = 'reorder-btn up';
-      upBtn.textContent = '↑';
-      upBtn.title = 'Move up';
-      upBtn.onclick = e => { e.stopPropagation(); reorderUp(displayPos); };
-
-      // Down reorder button
-      const downBtn = document.createElement('span');
-      downBtn.className = 'reorder-btn down';
-      downBtn.textContent = '↓';
-      downBtn.title = 'Move down';
-      downBtn.onclick = e => { e.stopPropagation(); reorderDown(displayPos); };
-
-      // Click to select this frame
       item.addEventListener('click', () => selectFrame(displayPos));
 
-      item.appendChild(img);
-      item.appendChild(indexSpan);
-      item.appendChild(upBtn);
-      item.appendChild(downBtn);
+      item.addEventListener('dragstart', (e) => {
+        dragFromPos = displayPos;
+        e.dataTransfer.setData('text/plain', String(displayPos));
+        e.dataTransfer.effectAllowed = 'move';
+        item.style.opacity = '0.4';
+      });
 
+      item.addEventListener('dragover', (e) => {
+        e.preventDefault(); // required to allow the drop
+        e.dataTransfer.dropEffect = 'move';
+        if (dragOverEl && dragOverEl !== item) dragOverEl.style.outline = '';
+        dragOverEl = item;
+        item.style.outline = '2px solid var(--accent)';
+      });
+
+      item.addEventListener('drop', (e) => {
+        e.preventDefault();
+        clearDragHighlight();
+        const from = dragFromPos !== null
+          ? dragFromPos
+          : parseInt(e.dataTransfer.getData('text/plain'), 10);
+        moveFrame(from, displayPos);
+      });
+
+      item.addEventListener('dragend', () => {
+        item.style.opacity = '';
+        clearDragHighlight();
+        dragFromPos = null;
+      });
+
+      item.appendChild(img);
+      item.appendChild(label);
       frameListDiv.appendChild(item);
     });
 
-    // Update canvas preview
     updateCanvasPreview();
   }
 
-  /**
-   * Select the frame at the given display position.
-   * Updates selectedPos, re-renders highlighting, and draws the canvas.
-   */
+  function clearDragHighlight() {
+    if (dragOverEl) {
+      dragOverEl.style.outline = '';
+      dragOverEl = null;
+    }
+  }
+
   function selectFrame(pos) {
     selectedPos = pos;
     renderFrames();
   }
 
-  /**
-   * Reorder the frame at display position up by one.
-   * Swaps positions in orderedIndices and re-renders.
-   */
-  function reorderUp(pos) {
-    if (pos === 0) return; // already at top
+  /** Move the frame at fromPos to display position toPos; selection follows the moved frame. */
+  function moveFrame(fromPos, toPos) {
+    if (fromPos === null || Number.isNaN(fromPos)) return;
+    if (fromPos < 0 || fromPos >= orderedIndices.length) return;
+    if (toPos < 0 || toPos >= orderedIndices.length) return;
+    if (fromPos === toPos) return;
 
-    // Swap in orderedIndices
-    const temp = orderedIndices[pos];
-    orderedIndices[pos] = orderedIndices[pos - 1];
-    orderedIndices[pos - 1] = temp;
-
-    // After swap, the frame that moved up is now at pos-1;
-    // select it (or keep selection on the moved frame)
-    selectedPos = pos - 1;
+    const [moved] = orderedIndices.splice(fromPos, 1);
+    orderedIndices.splice(toPos, 0, moved);
+    selectedPos = toPos;
     renderFrames();
   }
 
-  /**
-   * Reorder the frame at display position down by one.
-   * Swaps positions in orderedIndices and re-renders.
-   */
-  function reorderDown(pos) {
-    if (pos >= orderedIndices.length - 1) return; // already at bottom
+  // -- Canvas preview (fit-to-window, letterboxed, rotated) --
 
-    // Swap in orderedIndices
-    const temp = orderedIndices[pos];
-    orderedIndices[pos] = orderedIndices[pos + 1];
-    orderedIndices[pos + 1] = temp;
-
-    // After swap, the frame that moved down is now at pos+1
-    selectedPos = pos + 1;
-    renderFrames();
+  function fitCanvasToWindow() {
+    const container = canvas.parentElement;
+    const cs = getComputedStyle(container);
+    const availW = container.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const w = Math.max(320, Math.floor(availW));
+    // 16:9 viewport capped so the canvas cannot dominate short windows
+    const maxH = Math.max(180, window.innerHeight - 260);
+    canvas.width = w;
+    canvas.height = Math.min(Math.round((w * 9) / 16), maxH);
+    updateCanvasPreview();
   }
 
-  /**
-   * Update the canvas preview with the currently selected frame.
-   * Letterboxes the frame's PNG to fit the canvas while maintaining aspect ratio.
-   */
   function updateCanvasPreview() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
     if (frames.length === 0) return;
 
-    const framePos = orderedIndices[selectedPos];
-    const frame = frames[framePos];
+    const frame = frames[orderedIndices[selectedPos]];
     if (!frame) return;
 
     const img = new Image();
-    img.onload = () => {
-      const canvasRatio = canvas.width / canvas.height;
-      const imgRatio = img.width / img.height;
-
-      let drawWidth, drawHeight, drawX, drawY;
-
-      if (imgRatio > canvasRatio) {
-        // Image is wider than canvas: fit by width
-        drawWidth = canvas.width;
-        drawHeight = canvas.width / imgRatio;
-        drawX = 0;
-        drawY = (canvas.height - drawHeight) / 2;
-      } else {
-        // Image is taller or same: fit by height
-        drawHeight = canvas.height;
-        drawWidth = canvas.height * imgRatio;
-        drawX = (canvas.width - drawWidth) / 2;
-        drawY = 0;
-      }
-
-      ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight);
-    };
+    img.onload = () => drawLetterboxed(img);
     img.onerror = () => {
       ctx.fillStyle = '#666';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -187,23 +160,39 @@ window.addEventListener('load', async () => {
     img.src = frame.pngPath;
   }
 
-  /**
-   * Update the FPS state and input element.
-   * Clamps value between 1 and 120.
-   */
-  function updateFPS(value) {
-    fps = Math.max(1, Math.min(120, value !== undefined ? Math.floor(value) : 24));
-    fpsInput.value = fps;
+  /** Draw img centered in the canvas, letterboxed, with the current rotation applied. */
+  function drawLetterboxed(img) {
+    const swap = rotate === 90 || rotate === 270;
+    const iw = swap ? img.height : img.width;
+    const ih = swap ? img.width : img.height;
+    if (!iw || !ih) return;
+
+    const scale = Math.min(canvas.width / iw, canvas.height / ih);
+    const dw = Math.max(1, Math.round(iw * scale));
+    const dh = Math.max(1, Math.round(ih * scale));
+
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    if (rotate) ctx.rotate((rotate * Math.PI) / 180);
+    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
   }
 
-  /**
-   * Load a folder of .dds files via the Task 2 bridge.
-   * Calls window.ddsreel.loadFolder(folderPath) and renders the result.
-   */
+  // -- FPS --
+
+  /** Clamp the FPS input to 1..120 (default 24) and return the value. */
+  function getFps() {
+    const parsed = parseInt(fpsInput.value, 10);
+    const val = Number.isNaN(parsed) ? 24 : Math.max(1, Math.min(120, parsed));
+    fpsInput.value = val;
+    return val;
+  }
+
+  // -- Load folder --
+
   async function loadFolder(folderPath) {
     if (!folderPath) {
-      updateFPS(24);
-      renderFrames();
+      statusText.textContent = 'Enter a folder path first.';
       return;
     }
 
@@ -213,9 +202,9 @@ window.addEventListener('load', async () => {
       const frameErrors = result && Array.isArray(result.errors) ? result.errors : [];
 
       if (!result || !result.ok) {
-        const summary = result && result.error ? result.error : 'Failed to load folder.';
+        const summary = (result && result.error) || 'Failed to load folder.';
         frames = [];
-        initOrderedIndices();
+        orderedIndices = [];
         selectedPos = 0;
         renderFrames();
         statusText.textContent = summary;
@@ -224,7 +213,7 @@ window.addEventListener('load', async () => {
       }
 
       frames = result.frames || [];
-      initOrderedIndices();
+      orderedIndices = Array.from({ length: frames.length }, (_, i) => i);
       selectedPos = 0;
       renderFrames();
 
@@ -237,7 +226,7 @@ window.addEventListener('load', async () => {
     } catch (err) {
       console.error('Failed to load folder:', err);
       frames = [];
-      initOrderedIndices();
+      orderedIndices = [];
       selectedPos = 0;
       renderFrames();
       statusText.textContent = 'Failed to load folder.';
@@ -247,87 +236,57 @@ window.addEventListener('load', async () => {
     }
   }
 
-  // -- Event listeners --
+  // -- Export (rotation passed as 3rd IPC arg; main/preload consume it from Task 4) --
 
-  // Load folder button
-  loadFolderBtn.addEventListener('click', () => {
-    const path = folderPathInput.value.trim();
-    loadFolder(path);
-  });
+  async function exportSequence(label, bridgeMethod) {
+    if (frames.length === 0) {
+      alert('No frames loaded. Load a .dds folder first.');
+      return;
+    }
 
-  // FPS input change
-  fpsInput.addEventListener('change', (e) => {
-    updateFPS(parseInt(e.target.value, 10));
-  });
+    const orderedFrames = orderedIndices.map(i => frames[i]);
+    const fpsVal = getFps();
+    setBusy(true, `Exporting ${label}…`);
+    try {
+      const result = await window.ddsreel[bridgeMethod](orderedFrames, fpsVal, rotate);
+      if (result && result.ok) {
+        statusText.textContent = `${label} exported successfully.`;
+        alert(`${label} exported successfully to ` + result.output);
+      } else {
+        const message = (result && result.error) || 'unknown error';
+        statusText.textContent = `${label} export failed.`;
+        alert(`${label} export failed: ` + message);
+      }
+    } catch (err) {
+      console.error(`${label} export failed:`, err);
+      statusText.textContent = `${label} export failed.`;
+      alert(`${label} export failed: ` + err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  // Allow FPS input via Enter key
+  // -- Event wiring --
+
+  loadFolderBtn.addEventListener('click', () => loadFolder(folderPathInput.value.trim()));
+
+  fpsInput.addEventListener('change', () => getFps());
   fpsInput.addEventListener('keyup', (e) => {
-    if (e.key === 'Enter') {
-      updateFPS(parseInt(fpsInput.value, 10));
-    }
+    if (e.key === 'Enter') getFps();
   });
 
-  // Export MP4 button
-  exportMp4Btn.addEventListener('click', async () => {
-    if (frames.length === 0) {
-      alert('No frames loaded. Load a .dds folder first.');
-      return;
-    }
-
-    // Re-stage frames in orderedIndices order for export
-    const orderedFrames = orderedIndices.map(i => frames[i]);
-    const fpsVal = Math.max(1, Math.min(120, parseInt(fpsInput.value, 10) || 24));
-    setBusy(true, 'Exporting MP4…');
-    try {
-      const result = await window.ddsreel.exportMp4(orderedFrames, fpsVal);
-      if (result && result.ok) {
-        statusText.textContent = 'MP4 exported successfully.';
-        alert('MP4 exported successfully to ' + result.output);
-      } else {
-        const message = result && result.error ? result.error : 'unknown error';
-        statusText.textContent = 'MP4 export failed.';
-        alert('MP4 export failed: ' + message);
-      }
-    } catch (err) {
-      console.error('MP4 export failed:', err);
-      statusText.textContent = 'MP4 export failed.';
-      alert('MP4 export failed: ' + err.message);
-    } finally {
-      setBusy(false);
-    }
+  rotateSelect.addEventListener('change', () => {
+    const val = parseInt(rotateSelect.value, 10);
+    rotate = [0, 90, 180, 270].includes(val) ? val : 0;
+    updateCanvasPreview();
   });
 
-  // Export GIF button
-  exportGifBtn.addEventListener('click', async () => {
-    if (frames.length === 0) {
-      alert('No frames loaded. Load a .dds folder first.');
-      return;
-    }
+  exportMp4Btn.addEventListener('click', () => exportSequence('MP4', 'exportMp4'));
+  exportGifBtn.addEventListener('click', () => exportSequence('GIF', 'exportGif'));
 
-    // Re-stage frames in orderedIndices order for export
-    const orderedFrames = orderedIndices.map(i => frames[i]);
-    const fpsVal = Math.max(1, Math.min(120, parseInt(fpsInput.value, 10) || 24));
-    setBusy(true, 'Exporting GIF…');
-    try {
-      const result = await window.ddsreel.exportGif(orderedFrames, fpsVal);
-      if (result && result.ok) {
-        statusText.textContent = 'GIF exported successfully.';
-        alert('GIF exported successfully to ' + result.output);
-      } else {
-        const message = result && result.error ? result.error : 'unknown error';
-        statusText.textContent = 'GIF export failed.';
-        alert('GIF export failed: ' + message);
-      }
-    } catch (err) {
-      console.error('GIF export failed:', err);
-      statusText.textContent = 'GIF export failed.';
-      alert('GIF export failed: ' + err.message);
-    } finally {
-      setBusy(false);
-    }
-  });
+  window.addEventListener('resize', fitCanvasToWindow);
 
-  // Initialize UI
-  initOrderedIndices();
+  // -- Init --
   renderFrames();
+  fitCanvasToWindow();
 });
