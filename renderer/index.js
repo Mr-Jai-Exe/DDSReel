@@ -19,6 +19,7 @@ window.addEventListener('load', async () => {
   const rotateSelect = document.getElementById('rotate');
   const busyOverlay = document.querySelector('.busy-overlay');
   const busyIndicator = document.querySelector('.busy-indicator');
+  const dropZone = document.querySelector('.drop-zone');
 
   // -- Busy state --
 
@@ -162,14 +163,19 @@ window.addEventListener('load', async () => {
 
   /** Draw img centered in the canvas, letterboxed, with the current rotation applied. */
   function drawLetterboxed(img) {
+    // Rotated bounding box — used ONLY to compute the fit scale.
     const swap = rotate === 90 || rotate === 270;
-    const iw = swap ? img.height : img.width;
-    const ih = swap ? img.width : img.height;
-    if (!iw || !ih) return;
+    const boundW = swap ? img.height : img.width;
+    const boundH = swap ? img.width : img.height;
+    if (!boundW || !boundH) return;
 
-    const scale = Math.min(canvas.width / iw, canvas.height / ih);
-    const dw = Math.max(1, Math.round(iw * scale));
-    const dh = Math.max(1, Math.round(ih * scale));
+    const scale = Math.min(canvas.width / boundW, canvas.height / boundH);
+    // drawImage runs AFTER ctx.rotate(), which swaps the axes back, so the
+    // draw rectangle must use the ORIGINAL dimensions. Using the swapped
+    // bounds here stretched the preview for 90°/270° on non-square frames
+    // and made it disagree with the exported output (finding C1).
+    const dw = Math.max(1, Math.round(img.width * scale));
+    const dh = Math.max(1, Math.round(img.height * scale));
 
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
@@ -265,6 +271,61 @@ window.addEventListener('load', async () => {
       setBusy(false);
     }
   }
+
+  // -- Folder drop zone --
+
+  /**
+   * Resolve a dropped file to its filesystem path. Electron >= 32 removed
+   * File.path; preload exposes webUtils.getPathForFile (finding I1). The
+   * file.path fallback keeps older Electron builds working.
+   */
+  function resolveDroppedPath(file) {
+    if (!file) return null;
+    const bridge = window.ddsreel;
+    if (bridge && typeof bridge.getPathForFile === 'function') {
+      const resolved = bridge.getPathForFile(file);
+      if (typeof resolved === 'string' && resolved) return resolved;
+    }
+    if (typeof file.path === 'string' && file.path) return file.path;
+    return null;
+  }
+
+  dropZone.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    dropZone.classList.add('dragover');
+  });
+
+  dropZone.addEventListener('dragover', (e) => {
+    e.preventDefault(); // required for the browser to allow the drop
+    e.dataTransfer.dropEffect = 'copy';
+    dropZone.classList.add('dragover');
+  });
+
+  dropZone.addEventListener('dragleave', (e) => {
+    // Only clear when the pointer truly leaves the zone, not when moving
+    // over child elements (dragleave also fires on child boundaries).
+    if (!dropZone.contains(e.relatedTarget)) dropZone.classList.remove('dragover');
+  });
+
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    const files = e.dataTransfer && e.dataTransfer.files;
+    const droppedPath = resolveDroppedPath(files && files[0]);
+    if (!droppedPath) {
+      statusText.textContent = 'Could not resolve the dropped item. Drag a folder from your file manager.';
+      return;
+    }
+    folderPathInput.value = droppedPath;
+    // Existing load path: the main process validates the folder and reports
+    // errors (non-folder / unreadable paths fail with a status message).
+    loadFolder(droppedPath);
+  });
+
+  // Without preventDefault, Electron navigates the whole window to any file
+  // dropped anywhere on the page. The drop zone handles its own drops above.
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', (e) => e.preventDefault());
 
   // -- Event wiring --
 

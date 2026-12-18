@@ -28,10 +28,18 @@ body {
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 14px;
   line-height: 1.5;
+  /* Two-column layout: source panel left, preview right (finding I2).
+     Header and controls bar span both columns; .busy-overlay is fixed and
+     stays out of the grid flow. */
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) 1fr;
+  gap: 20px;
+  align-content: start;
 }
 
-h1 {
-  margin: 0 0 20px;
+body > h1 {
+  grid-column: 1 / -1;
+  margin: 0;
   font-size: 20px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -40,11 +48,11 @@ h1 {
 /* ---------- Controls bar ---------- */
 
 .controls {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-bottom: 20px;
   padding: 14px 16px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -58,8 +66,37 @@ h1 {
   color: var(--text-muted);
 }
 
-#folderPath { width: 300px; }
+#folderPath { width: 100%; }
 #fps { width: 60px; }
+
+/* ---------- Source panel (left column) + preview column ---------- */
+
+#source-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-self: start;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+#source-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-muted);
+}
+
+main {
+  min-width: 0; /* let the canvas column shrink inside the grid */
+}
+
+@media (max-width: 720px) {
+  body { grid-template-columns: 1fr; }
+  #source-panel, main { grid-column: 1 / -1; }
+}
 
 input[type="text"],
 input[type="number"] {
