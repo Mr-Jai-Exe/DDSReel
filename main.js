@@ -12,7 +12,7 @@ ipcMain.handle('dds:loadFolder', async (event, folderPath) => {
   }
 });
 
-ipcMain.handle('dds:exportMp4', async (event, frames, fps) => {
+ipcMain.handle('dds:exportMp4', async (event, frames, fps, rotate) => {
   try {
     const { filePath } = await dialog.showSaveDialog({
       defaultPath: 'export.mp4',
@@ -27,14 +27,14 @@ ipcMain.handle('dds:exportMp4', async (event, frames, fps) => {
       return { ok: false, error: 'User cancelled save dialog' };
     }
 
-    return await encode.exportMp4(frames, fps, filePath);
+    return await encode.exportMp4(frames, fps, filePath, rotate);
   } catch (err) {
     console.error('dds:exportMp4 error:', err);
     return { ok: false, error: err.message };
   }
 });
 
-ipcMain.handle('dds:exportGif', async (event, frames, fps) => {
+ipcMain.handle('dds:exportGif', async (event, frames, fps, rotate) => {
   try {
     const { filePath } = await dialog.showSaveDialog({
       defaultPath: 'export.gif',
@@ -49,7 +49,7 @@ ipcMain.handle('dds:exportGif', async (event, frames, fps) => {
       return { ok: false, error: 'User cancelled save dialog' };
     }
 
-    return await encode.exportGif(frames, fps, filePath);
+    return await encode.exportGif(frames, fps, filePath, rotate);
   } catch (err) {
     console.error('dds:exportGif error:', err);
     return { ok: false, error: err.message };

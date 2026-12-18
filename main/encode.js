@@ -28,12 +28,43 @@ function cleanupTempDir(tempDir) {
 }
 
 /**
+ * Build the ffmpeg transpose filter prefix for a given rotation angle.
+ * Returns empty string for 0, transpose filters for 90/180/270 (degrees CW).
+ * Trailing comma included so it can be prepended to other filters.
+ */
+function buildTransposePrefix(rotate) {
+  switch (rotate) {
+    case 90:  return 'transpose=1,';
+    case 180: return 'transpose=1,transpose=1,';
+    case 270: return 'transpose=2,';
+    default:  return '';
+  }
+}
+
+/**
+ * Compute even width/height after rotation.
+ * 90 and 270 swap dimensions; all values are rounded up to even for yuv420p.
+ */
+function computeEvenDims(width, height, rotate) {
+  let w = width || 0;
+  let h = height || 0;
+  if (rotate === 90 || rotate === 270) {
+    [w, h] = [h, w];
+  }
+  return {
+    evenWidth: Math.ceil(w / 2) * 2,
+    evenHeight: Math.ceil(h / 2) * 2,
+  };
+}
+
+/**
  * Run ffmpeg export to MP4 (H.264).
  * -_frames: ordered frame list { pngPath, width, height }
  * -fps: frames per second
  * -outPath: output MP4 file path
+ * -rotate: rotation in degrees clockwise (0, 90, 180, 270)
  */
-async function exportMp4(frames, fps, outPath) {
+async function exportMp4(frames, fps, outPath, rotate) {
   if (frames.length === 0) {
     console.error('No frames to export for MP4');
     return { ok: false, error: 'No frames to export' };
@@ -58,11 +89,12 @@ async function exportMp4(frames, fps, outPath) {
     const pkg = require(PACKAGE_JSON_PATH);
     const ffmpegPath = pkg.ffmpeg || 'ffmpeg';
 
-    // Pad/crop up to even dimensions for H.264 yuv420p
+    // Rotate and pad/crop up to even dimensions for H.264 yuv420p
     const firstFrame = frames[0];
-    const evenWidth = Math.ceil((firstFrame.width || 0) / 2) * 2;
-    const evenHeight = Math.ceil((firstFrame.height || 0) / 2) * 2;
-    const scaleFilter = `${evenWidth}:${evenHeight}`;
+    const transposePrefix = buildTransposePrefix(rotate);
+    const { evenWidth, evenHeight } = computeEvenDims(firstFrame.width, firstFrame.height, rotate);
+    const scaleFilter = `scale=${evenWidth}:${evenHeight}`;
+    const filterChain = `${transposePrefix}${scaleFilter}`;
     const outFilePath = outPath || path.join(__dirname, '..', 'export.mp4');
 
     const { code, stderr } = await runFfmpeg(ffmpegPath, [
@@ -71,7 +103,7 @@ async function exportMp4(frames, fps, outPath) {
       '-i', path.join(tempDir, '%04d.png'),
       '-c:v', 'libx264',
       '-pix_fmt', 'yuv420p',
-      '-vf', `scale=${scaleFilter}`,
+      '-vf', filterChain,
       outFilePath
     ]);
 
@@ -94,8 +126,9 @@ async function exportMp4(frames, fps, outPath) {
  * -_frames: ordered frame list { pngPath, width, height }
  * -fps: frames per second
  * -outPath: output GIF file path
+ * -rotate: rotation in degrees clockwise (0, 90, 180, 270)
  */
-async function exportGif(frames, fps, outPath) {
+async function exportGif(frames, fps, outPath, rotate) {
   if (frames.length === 0) {
     console.error('No frames to export for GIF');
     return { ok: false, error: 'No frames to export' };
@@ -122,16 +155,17 @@ async function exportGif(frames, fps, outPath) {
     const ffmpegPath = pkg.ffmpeg || 'ffmpeg';
 
     const firstFrame = frames[0];
-    const evenWidth = Math.ceil((firstFrame.width || 0) / 2) * 2;
-    const evenHeight = Math.ceil((firstFrame.height || 0) / 2) * 2;
+    const transposePrefix = buildTransposePrefix(rotate);
+    const { evenWidth, evenHeight } = computeEvenDims(firstFrame.width, firstFrame.height, rotate);
     const scaleFilter = `scale=${evenWidth}:${evenHeight}`;
+    const filterChain = `${transposePrefix}${scaleFilter}`;
     const outFilePath = outPath || path.join(__dirname, '..', 'export.gif');
 
     const firstPass = await runFfmpeg(ffmpegPath, [
       '-y',
       '-framerate', String(fps),
       '-i', path.join(tempDir, '%04d.png'),
-      '-vf', `${scaleFilter},palettegen`,
+      '-vf', `${filterChain},palettegen`,
       palettePath
     ]);
 
@@ -148,7 +182,7 @@ async function exportGif(frames, fps, outPath) {
       '-i', palettePath,
       '-c:v', 'gif',
       '-loop', '0',
-      '-filter_complex', `[0:v]${scaleFilter}[scaled];[scaled][1:v]paletteuse`,
+      '-filter_complex', `[0:v]${filterChain}[scaled];[scaled][1:v]paletteuse`,
       outFilePath
     ]);
 
