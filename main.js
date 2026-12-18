@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const decode = require('./main/decode');
+const encode = require('./main/encode');
 
 ipcMain.handle('app:ready', () => ({ ok: true }));
 
@@ -12,6 +13,40 @@ ipcMain.handle('dds:loadFolder', async (event, folderPath) => {
     console.error('dds:loadFolder error:', err);
     return { ok: false, frames: [], error: err.message };
   }
+});
+
+ipcMain.handle('dds:exportMp4', async (event, frames, fps) => {
+  const { filePath } = await dialog.showSaveDialog({
+    defaultPath: 'export.mp4',
+    filters: [
+      { name: 'MP4 Video', extensions: ['mp4'] },
+      { name: 'All Files', extensions: ['*'] }
+    ]
+  });
+
+  if (!filePath) {
+    return { ok: false, error: 'User cancelled save dialog' };
+  }
+
+  const result = await encode.exportMp4(frames, fps, filePath);
+  return result;
+});
+
+ipcMain.handle('dds:exportGif', async (event, frames, fps) => {
+  const { filePath } = await dialog.showSaveDialog({
+    defaultPath: 'export.gif',
+    filters: [
+      { name: 'GIF Animation', extensions: ['gif'] },
+      { name: 'All Files', extensions: ['*'] }
+    ]
+  });
+
+  if (!filePath) {
+    return { ok: false, error: 'User cancelled save dialog' };
+  }
+
+  const result = await encode.exportGif(frames, fps, filePath);
+  return result;
 });
 
 function createWindow() {

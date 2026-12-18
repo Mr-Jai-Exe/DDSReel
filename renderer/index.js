@@ -248,6 +248,40 @@ window.addEventListener('load', async () => {
     }
   });
 
+  // Export MP4 button
+  document.getElementById('export-mp4').addEventListener('click', async () => {
+    if (frames.length === 0) {
+      alert('No frames loaded. Load a .dds folder first.');
+      return;
+    }
+    // Re-stage frames in orderedIndices order for export
+    const orderedFrames = orderedIndices.map(i => frames[i]);
+    const fpsVal = Math.max(1, Math.min(120, parseInt(fpsInput.value, 10) || 24));
+    const result = await window.ddsreel.exportMp4(orderedFrames, fpsVal);
+    if (result.ok) {
+      alert('MP4 exported successfully to ' + result.output);
+    } else {
+      alert('MP4 export failed: ' + (result.error || 'unknown error'));
+    }
+  });
+
+  // Export GIF button
+  document.getElementById('export-gif').addEventListener('click', async () => {
+    if (frames.length === 0) {
+      alert('No frames loaded. Load a .dds folder first.');
+      return;
+    }
+    // Re-stage frames in orderedIndices order for export
+    const orderedFrames = orderedIndices.map(i => frames[i]);
+    const fpsVal = Math.max(1, Math.min(120, parseInt(fpsInput.value, 10) || 24));
+    const result = await window.ddsreel.exportGif(orderedFrames, fpsVal);
+    if (result.ok) {
+      alert('GIF exported successfully to ' + result.output);
+    } else {
+      alert('GIF export failed: ' + (result.error || 'unknown error'));
+    }
+  });
+
   // Initialize UI
   initOrderedIndices();
   renderFrames();
