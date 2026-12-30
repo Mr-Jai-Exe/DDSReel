@@ -86,13 +86,17 @@ window.addEventListener('load', async () => {
     if (!pngPath || typeof pngPath !== 'string') return null;
     const lower = pngPath.toLowerCase();
     if (lower.startsWith('file:')) return encodeURI(pngPath);
-    // Reject anything that looks like a URL scheme (http:, javascript:, ...).
-    if (/^[a-z][a-z0-9+.-]*:/i.test(pngPath)) return null;
     // Accept only absolute paths: drive letters (C:\), UNC (\\host\share), or rooted (/).
-    // This also catches Windows paths like C:\Users\... that path.resolve() returns.
-    // Must check for drive letter pattern first, then the main path patterns.
-    if (!/^(?:[a-zA-Z]:[\\/]|\\\\|[\/]|\/)/i.test(pngPath)) return null;
-    return toFileUrl(pngPath);
+    // This must be checked BEFORE the URL-scheme rejection below, otherwise Windows
+    // drive letters (C:\...) would be mistaken for URL schemes (http:, javascript:, ...)
+    // and every frame path on Windows would be rejected, leaving the preview blank.
+    if (/^(?:[a-zA-Z]:[\\/]|\\\\|[\/]|\/)/i.test(pngPath)) {
+      return toFileUrl(pngPath);
+    }
+    // Reject anything that looks like a URL scheme (http:, javascript:, data:, ...).
+    if (/^[a-z][a-z0-9+.-]*:/i.test(pngPath)) return null;
+    // Reject relative paths.
+    return null;
   }
 
   // -- Ordering helpers --
