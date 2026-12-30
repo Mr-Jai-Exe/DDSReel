@@ -43,6 +43,12 @@ function sanitizeOutputPath(outPath) {
   if (outPath.includes('\0')) {
     throw new Error('Invalid output path.');
   }
+  // On Windows, absolute paths must start with a drive letter (C:, D:, etc.).
+  // Reject Unix-absolute paths like /tmp/evil.exe before path.resolve() makes
+  // them C:\tmp\evil.exe, and reject relative paths that lack a drive letter.
+  if (!/^[a-zA-Z]:/.test(outPath)) {
+    throw new Error('Output path must be absolute.');
+  }
   const resolved = path.resolve(outPath);
   if (!path.isAbsolute(resolved)) {
     throw new Error('Output path must be absolute.');

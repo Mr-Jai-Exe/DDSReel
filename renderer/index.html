@@ -10,25 +10,30 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <!-- ===== Sidebar: source, playback, export ===== -->
+    <!-- ===== Sidebar: source, settings, export ===== -->
     <aside id="sidebar">
-      <section id="source-panel" aria-label="Source folder">
+      <header class="app-header">
+        <span class="app-name">DDSReel</span>
+        <span class="app-version">0.1.0</span>
+      </header>
+
+      <section class="side-section">
         <h2>Source</h2>
-        <label>Folder
-          <div class="path-row">
-            <input id="folderPath" type="text" value="" placeholder="C:\frames\…" spellcheck="false" />
-            <button id="browseFolder" title="Browse for a folder of .dds frames (Ctrl+L)">Browse…</button>
-            <button id="loadFolder" class="primary" title="Load .dds frames from this folder (Ctrl+O)">Load</button>
-          </div>
-        </label>
-        <div class="drop-zone">
-          <span>Drop a folder of .dds files here</span>
+        <div class="path-row">
+          <input id="folderPath" type="text" value="" placeholder="Folder path…" spellcheck="false" />
+          <button id="browseFolder" class="icon-btn" title="Browse for a folder of .dds frames (Ctrl+L)" aria-label="Browse for folder">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 3.5h4.7l1.3 2h7v7.2h-13z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="loadFolder" class="primary" title="Load .dds frames from this folder (Ctrl+O)">Load</button>
         </div>
-        <p id="frame-summary" class="muted-note" role="status">No folder loaded.</p>
+        <div class="drop-zone">
+          <span>Drop a .dds folder here</span>
+        </div>
+        <p id="frame-summary" class="side-note" role="status">No folder loaded.</p>
       </section>
 
-      <section id="playback-panel" aria-label="Playback">
-        <h2>Playback</h2>
+      <section class="side-section">
+        <h2>Settings</h2>
         <div class="field-grid">
           <label>FPS
             <input id="fps" type="number" value="24" min="1" max="120" />
@@ -57,43 +62,43 @@
             </select>
           </label>
         </div>
-        <div class="playback-buttons">
-          <button id="play" class="icon-btn" title="Play/Pause (Space)" aria-label="Play/Pause">▶</button>
-          <button id="step-back" class="icon-btn" title="Previous frame (←)" aria-label="Previous frame">⏴</button>
-          <button id="step-fwd" class="icon-btn" title="Next frame (→)" aria-label="Next frame">⏵</button>
-          <span id="frame-counter" class="frame-counter" aria-live="polite">0 / 0</span>
-        </div>
       </section>
 
-      <section id="export-panel" aria-label="Export">
+      <section class="side-section">
         <h2>Export</h2>
-        <div class="export-buttons">
+        <div class="export-row">
           <button id="export-mp4" class="primary" title="Export the sequence as MP4 (Ctrl+E)">Export MP4</button>
           <button id="export-gif" title="Export the sequence as GIF (Ctrl+G)">Export GIF</button>
         </div>
-        <p class="muted-note">Uses the displayed frame order.</p>
+        <p class="side-note">Exports use the displayed frame order.</p>
       </section>
     </aside>
 
-    <!-- ===== Stage: preview canvas + transport + frame strip ===== -->
+    <!-- ===== Stage: viewer, transport, frame strip ===== -->
     <main>
-      <div class="canvas-container">
+      <div class="viewer">
         <canvas id="preview" width="640" height="360"></canvas>
       </div>
 
-      <!-- Transport bar: play/step + timeline scrubber under the canvas -->
       <div class="transport">
-        <button id="transport-play" class="icon-btn" title="Play/Pause (Space)" aria-label="Play/Pause">▶</button>
-        <button id="transport-step-back" class="icon-btn" title="Previous frame (←)" aria-label="Previous frame">⏴</button>
-        <button id="transport-step-fwd" class="icon-btn" title="Next frame (→)" aria-label="Next frame">⏵</button>
+        <button id="transport-step-back" class="tool-btn" title="Previous frame (←)" aria-label="Previous frame">
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 3h1.7v10H4z" fill="currentColor"/><path d="M13 3.4v9.2L6.6 8z" fill="currentColor"/></svg>
+        </button>
+        <button id="transport-play" class="tool-btn" title="Play/Pause (Space)" aria-label="Play/Pause">
+          <svg class="icon-play" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></svg>
+          <svg class="icon-pause" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4.2 3h2.6v10H4.2zM9.2 3h2.6v10H9.2z" fill="currentColor"/></svg>
+        </button>
+        <button id="transport-step-fwd" class="tool-btn" title="Next frame (→)" aria-label="Next frame">
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M10.3 3H12v10h-1.7z" fill="currentColor"/><path d="M3 3.4v9.2L9.4 8z" fill="currentColor"/></svg>
+        </button>
         <input id="timeline" type="range" min="0" max="0" value="0" step="1" aria-label="Timeline scrubber" />
-        <span id="transport-counter" class="frame-counter" aria-live="polite">0 / 0</span>
+        <span id="transport-counter" class="counter" aria-live="polite">0 / 0</span>
       </div>
 
-      <div class="frame-strip-wrap">
-        <div class="frame-strip-header">
+      <div class="frames">
+        <div class="frames-header">
           <h2>Frames</h2>
-          <span class="hint">Drag to reorder · click to preview · Del removes</span>
+          <span class="hint">drag to reorder · click to preview · Del removes</span>
         </div>
         <div class="frame-strip" id="frame-list"></div>
       </div>
@@ -103,7 +108,7 @@
     <footer class="statusbar">
       <span id="status" role="status" aria-live="polite">Ready.</span>
       <span class="busy-indicator" hidden></span>
-      <span class="statusbar-hint">Space play · ←/→ step · Ctrl+O load · Ctrl+E MP4 · Ctrl+G GIF</span>
+      <span class="statusbar-hint">Space play · ←→ step · Del remove · Ctrl+L browse · Ctrl+E/G export</span>
     </footer>
 
     <!-- Fixed scrim shown by renderer JS during load/export -->

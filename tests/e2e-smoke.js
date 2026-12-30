@@ -170,12 +170,24 @@ function buildRendererHarness() {
   };
 
   const byId = {};
+  ['fps', 'folderPath', 'loadFolder', 'browseFolder', 'export-mp4', 'export-gif', 'status', 'rotate',
+   'frame-list', 'transport-play', 'transport-step-back', 'transport-step-fwd',
+   'timeline', 'transport-counter', 'zoom', 'bg-mode', 'frame-summary', 'toast-host']
+    .forEach(id => { byId[id] = makeElement('div'); });
   ['fps', 'folderPath', 'loadFolder', 'export-mp4', 'export-gif', 'status', 'rotate', 'frame-list']
     .forEach(id => { byId[id] = makeElement('div'); });
   byId.fps.value = '24';
   byId.rotate.value = '0';
 
   const canvasEl = makeElement('canvas');
+  canvasEl.width = 640;
+  canvasEl.height = 360;
+  canvasEl.getContext = () => ctx;
+  byId.preview = canvasEl;
+  const canvasContainer = makeElement('div');
+  canvasContainer.clientWidth = 800;
+  canvasContainer.clientHeight = 450;
+  canvasContainer.appendChild(canvasEl);
   canvasEl.width = 640;
   canvasEl.height = 360;
   canvasEl.getContext = () => ctx;

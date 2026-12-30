@@ -29,14 +29,10 @@ window.addEventListener('load', async () => {
   const busyOverlay = document.querySelector('.busy-overlay');
   const busyIndicator = document.querySelector('.busy-indicator');
   const dropZone = document.querySelector('.drop-zone');
-  const playBtn = document.getElementById('play');
   const transportPlayBtn = document.getElementById('transport-play');
-  const stepBackBtn = document.getElementById('step-back');
-  const stepFwdBtn = document.getElementById('step-fwd');
   const transportStepBackBtn = document.getElementById('transport-step-back');
   const transportStepFwdBtn = document.getElementById('transport-step-fwd');
   const timeline = document.getElementById('timeline');
-  const frameCounter = document.getElementById('frame-counter');
   const transportCounter = document.getElementById('transport-counter');
   const zoomSelect = document.getElementById('zoom');
   const bgModeSelect = document.getElementById('bg-mode');
@@ -137,6 +133,10 @@ window.addEventListener('load', async () => {
       img.alt = frame.name;
       img.draggable = false; // let the item, not the thumbnail, be the drag source
 
+      const label = document.createElement('span');
+      label.className = 'frame-index';
+      label.textContent = frame.name;
+
       const removeBtn = document.createElement('button');
       removeBtn.className = 'remove-btn';
       removeBtn.textContent = '×';
@@ -146,10 +146,6 @@ window.addEventListener('load', async () => {
         e.stopPropagation();
         removeFrame(displayPos);
       });
-
-      const label = document.createElement('span');
-      label.className = 'frame-index';
-      label.textContent = frame.name;
 
       item.addEventListener('click', () => selectFrame(displayPos));
 
@@ -184,8 +180,8 @@ window.addEventListener('load', async () => {
       });
 
       item.appendChild(img);
-      item.appendChild(removeBtn);
       item.appendChild(label);
+      item.appendChild(removeBtn);
       frameListDiv.appendChild(item);
     });
 
@@ -242,9 +238,7 @@ window.addEventListener('load', async () => {
   function updateCounters() {
     const total = frames.length;
     const cur = total === 0 ? 0 : selectedPos + 1;
-    const text = cur + ' / ' + total;
-    frameCounter.textContent = text;
-    transportCounter.textContent = text;
+    transportCounter.textContent = cur + ' / ' + total;
     timeline.max = String(Math.max(0, total - 1));
     timeline.value = String(Math.min(selectedPos, Math.max(0, total - 1)));
   }
@@ -283,7 +277,7 @@ window.addEventListener('load', async () => {
       const s = 12;
       for (let y = 0; y < canvas.height; y += s) {
         for (let x = 0; x < canvas.width; x += s) {
-          ctx.fillStyle = ((x / s + y / s) % 2 === 0) ? '#1a2438' : '#141d30';
+          ctx.fillStyle = ((x / s + y / s) % 2 === 0) ? '#1a1f2b' : '#151a24';
           ctx.fillRect(x, y, s, s);
         }
       }
@@ -392,11 +386,9 @@ window.addEventListener('load', async () => {
   }
 
   function updatePlayButtons() {
-    const glyph = playing ? '⏸' : '▶';
-    playBtn.textContent = glyph;
-    transportPlayBtn.textContent = glyph;
-    playBtn.title = (playing ? 'Pause' : 'Play') + ' (Space)';
-    transportPlayBtn.title = playBtn.title;
+    if (playing) transportPlayBtn.classList.add('is-playing');
+    else transportPlayBtn.classList.remove('is-playing');
+    transportPlayBtn.title = (playing ? 'Pause' : 'Play') + ' (Space)';
   }
 
   function step(delta) {
@@ -489,6 +481,27 @@ window.addEventListener('load', async () => {
     }
   }
 
+  // -- Folder picker (Browse…) --
+
+  /** Open the native folder picker; on choice, fill the input and load. */
+  async function browseForFolder() {
+    if (busy) return;
+    try {
+      const result = await window.ddsreel.selectFolder();
+      if (result && result.ok && result.path) {
+        folderPathInput.value = result.path;
+        loadFolder(result.path);
+      } else if (!result || result.cancelled) {
+        return; // user closed the dialog
+      } else {
+        toast((result && result.error) || 'Could not open folder picker', 'error');
+      }
+    } catch (err) {
+      console.error('Folder picker failed:', err);
+      toast('Folder picker failed: ' + err.message, 'error');
+    }
+  }
+
   // -- Folder drop zone --
 
   /**
@@ -545,27 +558,6 @@ window.addEventListener('load', async () => {
   document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('drop', (e) => e.preventDefault());
 
-  // -- Folder picker (Browse…) --
-
-  /** Open the native folder picker; on choice, fill the input and load. */
-  async function browseForFolder() {
-    if (busy) return;
-    try {
-      const result = await window.ddsreel.selectFolder();
-      if (result && result.ok && result.path) {
-        folderPathInput.value = result.path;
-        loadFolder(result.path);
-      } else if (!result || result.cancelled) {
-        return; // user closed the dialog
-      } else {
-        toast((result && result.error) || 'Could not open folder picker', 'error');
-      }
-    } catch (err) {
-      console.error('Folder picker failed:', err);
-      toast('Folder picker failed: ' + err.message, 'error');
-    }
-  }
-
   // -- Event wiring --
 
   loadFolderBtn.addEventListener('click', () => loadFolder(folderPathInput.value.trim()));
@@ -597,11 +589,8 @@ window.addEventListener('load', async () => {
     updateCanvasPreview();
   });
 
-  playBtn.addEventListener('click', togglePlayback);
   transportPlayBtn.addEventListener('click', togglePlayback);
-  stepBackBtn.addEventListener('click', () => step(-1));
   transportStepBackBtn.addEventListener('click', () => step(-1));
-  stepFwdBtn.addEventListener('click', () => step(1));
   transportStepFwdBtn.addEventListener('click', () => step(1));
 
   timeline.addEventListener('input', () => {
