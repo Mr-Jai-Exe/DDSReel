@@ -29,6 +29,8 @@ The application now uses a **three-zone desktop-app layout**:
 
 ### File handling
 - **Drag & drop** a folder of `.dds` files onto the drop zone or source panel
+- **Browse…** button opens the native folder picker (no typing paths by hand)
+- **Ctrl+L** — Open the folder picker
 - **Ctrl+O** — Load a folder
 - **Ctrl+E** — Export MP4
 - **Ctrl+G** — Export GIF
@@ -47,6 +49,7 @@ The application now uses a **three-zone desktop-app layout**:
 | `End` | Last frame |
 | `Delete` | Remove selected frame |
 | `Ctrl+O` | Load folder |
+| `Ctrl+L` | Open folder picker (Browse…) |
 | `Ctrl+E` | Export MP4 |
 | `Ctrl+G` | Export GIF |
 | `Enter` (in FPS field) | Apply FPS |

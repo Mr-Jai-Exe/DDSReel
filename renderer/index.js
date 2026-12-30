@@ -21,6 +21,7 @@ window.addEventListener('load', async () => {
   const fpsInput = document.getElementById('fps');
   const folderPathInput = document.getElementById('folderPath');
   const loadFolderBtn = document.getElementById('loadFolder');
+  const browseFolderBtn = document.getElementById('browseFolder');
   const exportMp4Btn = document.getElementById('export-mp4');
   const exportGifBtn = document.getElementById('export-gif');
   const statusText = document.getElementById('status');
@@ -544,9 +545,31 @@ window.addEventListener('load', async () => {
   document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('drop', (e) => e.preventDefault());
 
+  // -- Folder picker (Browse…) --
+
+  /** Open the native folder picker; on choice, fill the input and load. */
+  async function browseForFolder() {
+    if (busy) return;
+    try {
+      const result = await window.ddsreel.selectFolder();
+      if (result && result.ok && result.path) {
+        folderPathInput.value = result.path;
+        loadFolder(result.path);
+      } else if (!result || result.cancelled) {
+        return; // user closed the dialog
+      } else {
+        toast((result && result.error) || 'Could not open folder picker', 'error');
+      }
+    } catch (err) {
+      console.error('Folder picker failed:', err);
+      toast('Folder picker failed: ' + err.message, 'error');
+    }
+  }
+
   // -- Event wiring --
 
   loadFolderBtn.addEventListener('click', () => loadFolder(folderPathInput.value.trim()));
+  browseFolderBtn.addEventListener('click', browseForFolder);
   folderPathInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') loadFolder(folderPathInput.value.trim());
   });
@@ -601,6 +624,7 @@ window.addEventListener('load', async () => {
     if (e.ctrlKey && !e.shiftKey && !e.altKey) {
       const k = e.key.toLowerCase();
       if (k === 'o') { e.preventDefault(); loadFolder(folderPathInput.value.trim()); return; }
+      if (k === 'l') { e.preventDefault(); browseForFolder(); return; }
       if (k === 'e') { e.preventDefault(); exportSequence('MP4', 'exportMp4'); return; }
       if (k === 'g') { e.preventDefault(); exportSequence('GIF', 'exportGif'); return; }
       return;

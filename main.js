@@ -51,6 +51,29 @@ ipcMain.handle('dds:loadFolder', async (event, folderPath) => {
   }
 });
 
+// Native folder picker (Browse…). The main process owns the dialog; the
+// renderer only ever receives the chosen path string.
+ipcMain.handle('dds:selectFolder', async (event) => {
+  try {
+    rejectIfUntrusted(event);
+
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: 'Select a folder of .dds frames',
+      buttonLabel: 'Select Folder',
+      properties: ['openDirectory', 'createDirectory']
+    });
+
+    if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
+      return { ok: false, cancelled: true };
+    }
+
+    return { ok: true, path: filePaths[0] };
+  } catch (err) {
+    console.error('dds:selectFolder error:', err);
+    return { ok: false, error: err.message };
+  }
+});
+
 /**
  * Shared export path. Accepts the renderer's frame list, validates every
  * entry against the app-owned decode temp directory, then lets the user

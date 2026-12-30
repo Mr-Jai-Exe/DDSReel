@@ -373,8 +373,32 @@ function buildSecureHarness(spec) {
   }
   if (srcPass) console.log('  All safeFrameSrc cases passed');
 
-  // S10: core export functions exist
-  console.log('\nTest S10: export IPC argument functions exist...');
+  // S11: folder picker wiring (Browse…)
+  console.log('\nTest S11: folder picker wiring...');
+  const preloadSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'preload.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'main.js'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'renderer', 'index.js'), 'utf8');
+
+  const preloadCount = (preloadSrc.match(/selectFolder:/g) || []).length;
+  const handlerCount = (mainSrc.match(/ipcMain\.handle\('dds:selectFolder'/g) || []).length;
+  const pickerGuarded = /ipcMain\.handle\('dds:selectFolder'[\s\S]*?rejectIfUntrusted/.test(mainSrc);
+  const bridgeExposed = preloadSrc.includes("ipcRenderer.invoke('dds:selectFolder')");
+  const rendererWired = rendererSrc.includes("getElementById('browseFolder')")
+    && rendererSrc.includes('window.ddsreel.selectFolder()');
+
+  if (preloadCount === 1) { console.log('  ✓ preload exposes selectFolder exactly once'); }
+  else { console.log(`  ❌ preload selectFolder count = ${preloadCount} (expected 1)`); }
+  if (handlerCount === 1) { console.log('  ✓ main registers dds:selectFolder exactly once'); }
+  else { console.log(`  ❌ main dds:selectFolder handler count = ${handlerCount} (expected 1)`); }
+  if (pickerGuarded) { console.log('  ✓ selectFolder handler verifies IPC sender'); }
+  else { console.log('  ❌ selectFolder handler missing sender trust check'); }
+  if (bridgeExposed) { console.log('  ✓ preload invokes dds:selectFolder'); }
+  else { console.log('  ❌ preload does not invoke dds:selectFolder'); }
+  if (rendererWired) { console.log('  ✓ renderer wires Browse… button through the bridge'); }
+  else { console.log('  ❌ renderer Browse… wiring missing'); }
+
+  // S12: core export functions exist
+  console.log('\nTest S12: export IPC argument functions exist...');
   if (typeof ENCODE.exportMp4 === 'function') { console.log('  ✓ ENCODE.exportMp4 exported'); }
   else { console.log('  ❌ ENCODE.exportMp4 not available'); }
   if (typeof ENCODE.exportGif === 'function') { console.log('  ✓ ENCODE.exportGif exported'); }
