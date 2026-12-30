@@ -74,9 +74,7 @@ window.addEventListener('load', async () => {
   /**
    * The renderer only ever loads frame previews from the app's own decode
    * temp directory. Only absolute filesystem paths or file: URLs are
-   * accepted as image sources; anything with a URL scheme (http:, https:,
-   * javascript:, data:, ...) or a relative path is rejected. The page CSP
-   * in index.html enforces the same policy at the browser level.
+   * accepted as image sources; anything with a URL scheme (http:, https:, javascript:, data:, ...) or a relative path is rejected. The page CSP in index.html enforces the same policy at the browser level.
    */
   function toFileUrl(p) {
     const normalized = p.replace(/\\/g, '/');
@@ -85,12 +83,15 @@ window.addEventListener('load', async () => {
   }
 
   function safeFrameSrc(pngPath) {
-    if (typeof pngPath !== 'string' || pngPath.length === 0) return '';
-    if (pngPath.startsWith('file:')) return encodeURI(pngPath);
+    if (!pngPath || typeof pngPath !== 'string') return null;
+    const lower = pngPath.toLowerCase();
+    if (lower.startsWith('file:')) return encodeURI(pngPath);
     // Reject anything that looks like a URL scheme (http:, javascript:, ...).
-    if (/^[a-z][a-z0-9+.-]*:/i.test(pngPath)) return '';
-    // Accept only UNC (\\host\share), drive letters (C:\), or rooted (/x) paths.
-    if (!/^(\\\\|\/\/|[a-z]:[\\/]|\/)/i.test(pngPath)) return '';
+    if (/^[a-z][a-z0-9+.-]*:/i.test(pngPath)) return null;
+    // Accept only absolute paths: drive letters (C:\), UNC (\\host\share), or rooted (/).
+    // This also catches Windows paths like C:\Users\... that path.resolve() returns.
+    // Must check for drive letter pattern first, then the main path patterns.
+    if (!/^(?:[a-zA-Z]:[\\/]|\\\\|[\/]|\/)/i.test(pngPath)) return null;
     return toFileUrl(pngPath);
   }
 
@@ -312,10 +313,8 @@ window.addEventListener('load', async () => {
     img.src = src;
   }
 
-  /**
-   * Draw img centered with the current rotation applied.
-   * zoomMode 'fit' letterboxes to the canvas; numeric modes draw at 1x/2x/4x
-   * centered.
+  /** Draw img centered with the current rotation applied.
+   * zoomMode 'fit' letterboxes to the canvas; numeric modes draw at 1x/2x/4x centered.
    */
   function drawPreview(img) {
     paintBackground();
