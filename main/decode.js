@@ -77,64 +77,91 @@ function probeFfmpeg(ffmpegPath) {
 /**
  * Decode a single DDS frame to a temp PNG using ffmpeg image2pipe.
  * Pipes ffmpeg stdout to a file, then parses the PNG header for dimensions.
+ *
+ * The old implementation had a race condition where both `ffmpeg.once('close')`
+ * and `pipeline()` were resolving/rejecting promises independently, which could
+ * cause hangs or double-resolutions. This version simplifies to: run ffmpeg,
+ * wait for it to exit, then verify the output file.
  */
 async function decodeFrameToPng(ffmpegPath, ddsPath, pngPath) {
-  const ffmpeg = spawn(ffmpegPath, [
-    '-i', ddsPath,
-    '-frames:v', '1',
-    '-f', 'image2pipe',
-    '-vcodec', 'png',
-    '-'
-  ], { windowsHide: true });
+  return new Promise((resolve, reject) => {
+    const ffmpeg = spawn(ffmpegPath, [
+      '-i', ddsPath,
+      '-frames:v', '1',
+      '-f', 'image2pipe',
+      '-vcodec', 'png',
+      '-'
+    ], { windowsHide: true });
 
-  let stderr = '';
-  ffmpeg.stderr.on('data', (data) => {
-    stderr += data.toString();
-  });
+    let stderr = '';
+    let exited = false;
 
-  const closePromise = new Promise((resolve, reject) => {
-    ffmpeg.once('error', reject);
-    ffmpeg.once('close', (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(
-          'ffmpeg exited with code ' + code + ' for ' + ddsPath
-          + (stderr ? ': ' + stderr.substring(0, 500) : '')
-        ));
+    ffmpeg.stderr.on('data', (data) => {
+      stderr += data.toString();
+    });
+
+    ffmpeg.once('error', (err) => {
+      if (!exited) {
+        exited = true;
+        reject(new Error('ffmpeg spawning error for ' + ddsPath + ': ' + err.message));
       }
     });
+
+    ffmpeg.once('close', (code) => {
+      if (exited) return;
+      exited = true;
+
+      if (code !== 0) {
+        // ffmpeg failed - return the stderr for debugging
+        reject(new Error(
+          'ffmpeg exited with code ' + code + ' for ' + ddsPath
+          + (stderr ? ': ' + stderr.substring(0, 300) : '')
+        ));
+        return;
+      }
+
+      // Check that the output file exists and has a valid PNG signature
+      fs.access(pngPath, fs.constants.F_OK, (err) => {
+        if (err) {
+          reject(new Error('ffmpeg did not produce output file for ' + ddsPath));
+          return;
+        }
+        fs.readFile(pngPath, (readErr, pngData) => {
+          if (readErr) {
+            reject(new Error('Failed to read generated PNG for ' + ddsPath + ': ' + readErr.message));
+            return;
+          }
+          if (pngData.length < 24 || !pngData.subarray(0, 8).equals(PNG_SIGNATURE)) {
+            reject(new Error('ffmpeg produced an invalid or empty PNG for ' + ddsPath));
+            return;
+          }
+
+          const width = pngData.readUInt32BE(16);
+          const height = pngData.readUInt32BE(20);
+          if (width === 0 || height === 0) {
+            reject(new Error('ffmpeg produced a PNG with invalid dimensions for ' + ddsPath));
+            return;
+          }
+
+          resolve({ pngPath, width, height });
+        });
+      });
+    });
+
+    // Write ffmpeg stdout to the PNG file
+    const writeStream = fs.createWriteStream(pngPath);
+    ffmpeg.stdout.on('data', (data) => {
+      // stream consumption keeps ffmpeg pipeline flowing
+      writeStream.write(data);
+    });
+
+    ffmpeg.stdout.on('end', () => {
+      // stdout ended; close the write stream and wait for ffmpeg to exit
+      writeStream.end();
+    });
+
+    // ffmpeg might have no stdout in some configurations; still wait for close
   });
-
-  // pipeline applies backpressure and resolves only after the file stream finishes.
-  const writePromise = pipeline(ffmpeg.stdout, fs.createWriteStream(pngPath));
-
-  try {
-    await Promise.all([closePromise, writePromise]);
-
-    const pngData = await fs.promises.readFile(pngPath);
-    if (pngData.length < 24 || !pngData.subarray(0, 8).equals(PNG_SIGNATURE)) {
-      throw new Error('ffmpeg produced an invalid or empty PNG for ' + ddsPath);
-    }
-
-    const width = pngData.readUInt32BE(16);
-    const height = pngData.readUInt32BE(20);
-    if (width === 0 || height === 0) {
-      throw new Error('ffmpeg produced a PNG with invalid dimensions for ' + ddsPath);
-    }
-
-    return { pngPath, width, height };
-  } catch (err) {
-    if (ffmpeg.exitCode === null && !ffmpeg.killed) {
-      ffmpeg.kill();
-    }
-    try {
-      await fs.promises.rm(pngPath, { force: true });
-    } catch (cleanupError) {
-      console.error('Failed to remove incomplete PNG ' + pngPath + ':', cleanupError);
-    }
-    throw err;
-  }
 }
 
 /**
