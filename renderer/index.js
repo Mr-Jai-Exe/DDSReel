@@ -7,6 +7,14 @@ window.addEventListener('load', async () => {
   let dragFromPos = null;           // display position currently being dragged
   let dragOverEl = null;            // frame item currently highlighted as drop target
 
+  // Playback state
+  let playing = false;
+  let playTimer = null;
+
+  // Preview state
+  let zoomMode = 'fit';             // 'fit' | 1 | 2 | 4
+  let bgMode = 'letterbox';         // 'letterbox' | 'checker' | 'dark'
+
   const canvas = document.getElementById('preview');
   const ctx = canvas.getContext('2d');
   const frameListDiv = document.getElementById('frame-list');
@@ -20,6 +28,35 @@ window.addEventListener('load', async () => {
   const busyOverlay = document.querySelector('.busy-overlay');
   const busyIndicator = document.querySelector('.busy-indicator');
   const dropZone = document.querySelector('.drop-zone');
+  const playBtn = document.getElementById('play');
+  const transportPlayBtn = document.getElementById('transport-play');
+  const stepBackBtn = document.getElementById('step-back');
+  const stepFwdBtn = document.getElementById('step-fwd');
+  const transportStepBackBtn = document.getElementById('transport-step-back');
+  const transportStepFwdBtn = document.getElementById('transport-step-fwd');
+  const timeline = document.getElementById('timeline');
+  const frameCounter = document.getElementById('frame-counter');
+  const transportCounter = document.getElementById('transport-counter');
+  const zoomSelect = document.getElementById('zoom');
+  const bgModeSelect = document.getElementById('bg-mode');
+  const frameSummary = document.getElementById('frame-summary');
+  const toastHost = document.getElementById('toast-host');
+
+  // -- Toasts (replace blocking alerts) --
+
+  function toast(message, kind) {
+    if (!toastHost) return;
+    const el = document.createElement('div');
+    el.className = 'toast' + (kind ? ' ' + kind : '');
+    el.textContent = message;
+    toastHost.appendChild(el);
+    // Auto-dismiss; keep a capped number of toasts on screen.
+    setTimeout(() => {
+      el.classList.add('leaving');
+      setTimeout(() => el.remove(), 220);
+    }, 4200);
+    while (toastHost.children.length > 4) toastHost.firstChild.remove();
+  }
 
   // -- Busy state --
 
@@ -60,6 +97,13 @@ window.addEventListener('load', async () => {
     return toFileUrl(pngPath);
   }
 
+  // -- Ordering helpers --
+
+  function currentFrame() {
+    if (frames.length === 0) return null;
+    return frames[orderedIndices[selectedPos]] || null;
+  }
+
   // -- Frame strip + drag-and-drop reorder --
 
   function renderFrames() {
@@ -68,9 +112,11 @@ window.addEventListener('load', async () => {
     if (frames.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'empty-state';
-      empty.textContent = 'No .dds files loaded. Enter a folder path and click "Load Folder".';
+      empty.textContent = 'No frames loaded. Pick a folder above or drop one here.';
       frameListDiv.appendChild(empty);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      updateCounters();
+      updateSummary();
       return;
     }
 
@@ -89,7 +135,16 @@ window.addEventListener('load', async () => {
       img.src = safeFrameSrc(frame.pngPath);
       img.alt = frame.name;
       img.draggable = false; // let the item, not the thumbnail, be the drag source
-      img.width = 64;
+
+      const removeBtn = document.createElement('button');
+      removeBtn.className = 'remove-btn';
+      removeBtn.textContent = '×';
+      removeBtn.title = 'Remove frame from sequence';
+      removeBtn.setAttribute('aria-label', 'Remove ' + frame.name);
+      removeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeFrame(displayPos);
+      });
 
       const label = document.createElement('span');
       label.className = 'frame-index';
@@ -99,17 +154,17 @@ window.addEventListener('load', async () => {
 
       item.addEventListener('dragstart', (e) => {
         dragFromPos = displayPos;
+        item.classList.add('dragging');
         e.dataTransfer.setData('text/plain', String(displayPos));
         e.dataTransfer.effectAllowed = 'move';
-        item.style.opacity = '0.4';
       });
 
       item.addEventListener('dragover', (e) => {
         e.preventDefault(); // required to allow the drop
         e.dataTransfer.dropEffect = 'move';
-        if (dragOverEl && dragOverEl !== item) dragOverEl.style.outline = '';
+        if (dragOverEl && dragOverEl !== item) dragOverEl.classList.remove('drag-over');
         dragOverEl = item;
-        item.style.outline = '2px solid var(--accent)';
+        item.classList.add('drag-over');
       });
 
       item.addEventListener('drop', (e) => {
@@ -122,29 +177,39 @@ window.addEventListener('load', async () => {
       });
 
       item.addEventListener('dragend', () => {
-        item.style.opacity = '';
+        item.classList.remove('dragging');
         clearDragHighlight();
         dragFromPos = null;
       });
 
       item.appendChild(img);
+      item.appendChild(removeBtn);
       item.appendChild(label);
       frameListDiv.appendChild(item);
     });
 
     updateCanvasPreview();
+    updateCounters();
+    updateSummary();
+    syncTimeline();
   }
 
   function clearDragHighlight() {
     if (dragOverEl) {
-      dragOverEl.style.outline = '';
+      dragOverEl.classList.remove('drag-over');
       dragOverEl = null;
     }
   }
 
   function selectFrame(pos) {
-    selectedPos = pos;
+    selectedPos = clampPos(pos);
+    stopPlayback();
     renderFrames();
+  }
+
+  function clampPos(pos) {
+    if (frames.length === 0) return 0;
+    return Math.max(0, Math.min(frames.length - 1, pos));
   }
 
   /** Move the frame at fromPos to display position toPos; selection follows the moved frame. */
@@ -160,70 +225,132 @@ window.addEventListener('load', async () => {
     renderFrames();
   }
 
-  // -- Canvas preview (fit-to-window, letterboxed, rotated) --
+  /** Remove the frame at display position pos from the working sequence. */
+  function removeFrame(pos) {
+    if (pos < 0 || pos >= orderedIndices.length) return;
+    const removedIndex = orderedIndices.splice(pos, 1)[0];
+    const removed = frames[removedIndex];
+    if (selectedPos >= orderedIndices.length) selectedPos = Math.max(0, orderedIndices.length - 1);
+    else if (selectedPos > pos) selectedPos -= 1;
+    toast('Removed ' + (removed ? removed.name : 'frame'));
+    renderFrames();
+  }
+
+  // -- Counters / summary / timeline --
+
+  function updateCounters() {
+    const total = frames.length;
+    const cur = total === 0 ? 0 : selectedPos + 1;
+    const text = cur + ' / ' + total;
+    frameCounter.textContent = text;
+    transportCounter.textContent = text;
+    timeline.max = String(Math.max(0, total - 1));
+    timeline.value = String(Math.min(selectedPos, Math.max(0, total - 1)));
+  }
+
+  function updateSummary() {
+    if (frames.length === 0) {
+      frameSummary.textContent = 'No folder loaded.';
+      return;
+    }
+    const first = currentFrame();
+    const dims = first && first.width && first.height ? first.width + '×' + first.height : '';
+    frameSummary.textContent = frames.length + ' frame(s) loaded' + (dims ? ' · ' + dims : '');
+  }
+
+  function syncTimeline() {
+    timeline.max = String(Math.max(0, frames.length - 1));
+    timeline.value = String(selectedPos);
+  }
+
+  // -- Canvas preview (fit/zoom, letterbox/checker/dark, rotated) --
 
   function fitCanvasToWindow() {
     const container = canvas.parentElement;
     const cs = getComputedStyle(container);
-    const availW = container.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    const w = Math.max(320, Math.floor(availW));
-    // 16:9 viewport capped so the canvas cannot dominate short windows
-    const maxH = Math.max(180, window.innerHeight - 260);
-    canvas.width = w;
-    canvas.height = Math.min(Math.round((w * 9) / 16), maxH);
+    const padL = parseFloat(cs.paddingLeft || '0');
+    const padR = parseFloat(cs.paddingRight || '0');
+    const availW = container.clientWidth - padL - padR - 8;
+    const availH = container.clientHeight - 8;
+    canvas.width = Math.max(320, Math.floor(availW));
+    canvas.height = Math.max(180, Math.floor(availH));
     updateCanvasPreview();
   }
 
+  function paintBackground() {
+    if (bgMode === 'checker') {
+      const s = 12;
+      for (let y = 0; y < canvas.height; y += s) {
+        for (let x = 0; x < canvas.width; x += s) {
+          ctx.fillStyle = ((x / s + y / s) % 2 === 0) ? '#1a2438' : '#141d30';
+          ctx.fillRect(x, y, s, s);
+        }
+      }
+    } else if (bgMode === 'dark') {
+      ctx.fillStyle = '#05080f';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    } else {
+      ctx.fillStyle = '#0b1120';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
   function updateCanvasPreview() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    paintBackground();
     if (frames.length === 0) return;
 
-    const frame = frames[orderedIndices[selectedPos]];
+    const frame = currentFrame();
     if (!frame) return;
 
     // Same guard as the thumbnail strip: file: URLs only (SEC-4).
     const src = safeFrameSrc(frame.pngPath);
-    if (!src) {
-      ctx.fillStyle = '#666';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      return;
-    }
+    if (!src) return;
 
     const img = new Image();
-    img.onload = () => drawLetterboxed(img);
+    img.onload = () => drawPreview(img);
     img.onerror = () => {
+      paintBackground();
       ctx.fillStyle = '#666';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.textAlign = 'center';
+      ctx.fillText('Preview unavailable', canvas.width / 2, canvas.height / 2);
     };
     img.src = src;
   }
 
-  /** Draw img centered in the canvas, letterboxed, with the current rotation applied. */
-  function drawLetterboxed(img) {
-    // Rotated bounding box — used ONLY to compute the fit scale.
-    const swap = rotate === 90 || rotate === 270;
-    const boundW = swap ? img.height : img.width;
-    const boundH = swap ? img.width : img.height;
-    if (!boundW || !boundH) return;
+  /**
+   * Draw img centered with the current rotation applied.
+   * zoomMode 'fit' letterboxes to the canvas; numeric modes draw at 1x/2x/4x
+   * centered.
+   */
+  function drawPreview(img) {
+    paintBackground();
+    if (!img.width || !img.height) return;
 
-    const scale = Math.min(canvas.width / boundW, canvas.height / boundH);
-    // drawImage runs AFTER ctx.rotate(), which swaps the axes back, so the
-    // draw rectangle must use the ORIGINAL dimensions. Using the swapped
-    // bounds here stretched the preview for 90°/270° on non-square frames
-    // and made it disagree with the exported output (finding C1).
-    const dw = Math.max(1, Math.round(img.width * scale));
-    const dh = Math.max(1, Math.round(img.height * scale));
+    let dw; let dh;
+    if (zoomMode === 'fit') {
+      const swap = rotate === 90 || rotate === 270;
+      const boundW = swap ? img.height : img.width;
+      const boundH = swap ? img.width : img.height;
+      const scale = Math.min(canvas.width / boundW, canvas.height / boundH);
+      // drawImage runs AFTER ctx.rotate(), which swaps the axes back, so the
+      // draw rectangle must use the ORIGINAL dimensions (finding C1).
+      dw = Math.max(1, Math.round(img.width * scale));
+      dh = Math.max(1, Math.round(img.height * scale));
+    } else {
+      dw = img.width * zoomMode;
+      dh = img.height * zoomMode;
+    }
 
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     if (rotate) ctx.rotate((rotate * Math.PI) / 180);
+    ctx.imageSmoothingEnabled = zoomMode !== 4;
     ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
   }
 
-  // -- FPS --
+  // -- Playback --
 
-  /** Clamp the FPS input to 1..120 (default 24) and return the value. */
   function getFps() {
     const parsed = parseInt(fpsInput.value, 10);
     const val = Number.isNaN(parsed) ? 24 : Math.max(1, Math.min(120, parsed));
@@ -231,15 +358,63 @@ window.addEventListener('load', async () => {
     return val;
   }
 
+  function startPlayback() {
+    if (frames.length < 2) {
+      if (frames.length === 0) toast('Load a folder first', 'error');
+      return;
+    }
+    playing = true;
+    updatePlayButtons();
+    scheduleNextFrame();
+  }
+
+  function scheduleNextFrame() {
+    clearTimeout(playTimer);
+    const interval = Math.max(1000 / Math.max(1, getFps()), 1000 / 120);
+    playTimer = setTimeout(() => {
+      if (!playing) return;
+      selectedPos = (selectedPos + 1) % frames.length;
+      renderFrames();
+      scheduleNextFrame();
+    }, interval);
+  }
+
+  function stopPlayback() {
+    playing = false;
+    clearTimeout(playTimer);
+    updatePlayButtons();
+  }
+
+  function togglePlayback() {
+    if (playing) stopPlayback();
+    else startPlayback();
+  }
+
+  function updatePlayButtons() {
+    const glyph = playing ? '⏸' : '▶';
+    playBtn.textContent = glyph;
+    transportPlayBtn.textContent = glyph;
+    playBtn.title = (playing ? 'Pause' : 'Play') + ' (Space)';
+    transportPlayBtn.title = playBtn.title;
+  }
+
+  function step(delta) {
+    stopPlayback();
+    if (frames.length === 0) return;
+    selectedPos = (selectedPos + delta + frames.length) % frames.length;
+    renderFrames();
+  }
+
   // -- Load folder --
 
   async function loadFolder(folderPath) {
     if (busy) return; // ignore re-entrant loads while an operation is running
     if (!folderPath) {
-      statusText.textContent = 'Enter a folder path first.';
+      toast('Enter a folder path first', 'error');
       return;
     }
 
+    stopPlayback();
     setBusy(true, 'Loading frames…');
     try {
       const result = await window.ddsreel.loadFolder(folderPath);
@@ -252,7 +427,7 @@ window.addEventListener('load', async () => {
         selectedPos = 0;
         renderFrames();
         statusText.textContent = summary;
-        alert([summary, ...frameErrors].join('\n'));
+        toast(summary, 'error');
         return;
       }
 
@@ -263,9 +438,11 @@ window.addEventListener('load', async () => {
 
       if (frameErrors.length > 0) {
         statusText.textContent = `Loaded ${frames.length} frame(s); skipped ${frameErrors.length}.`;
-        alert('Some frames could not be decoded:\n' + frameErrors.join('\n'));
+        toast(`Loaded ${frames.length} frame(s), ${frameErrors.length} skipped`, 'success');
+        toast('First problem: ' + frameErrors[0], 'error');
       } else {
         statusText.textContent = `Loaded ${frames.length} frame(s).`;
+        toast(`Loaded ${frames.length} frame(s)`, 'success');
       }
     } catch (err) {
       console.error('Failed to load folder:', err);
@@ -274,18 +451,18 @@ window.addEventListener('load', async () => {
       selectedPos = 0;
       renderFrames();
       statusText.textContent = 'Failed to load folder.';
-      alert('Failed to load folder: ' + err.message);
+      toast('Failed to load folder: ' + err.message, 'error');
     } finally {
       setBusy(false);
     }
   }
 
-  // -- Export (rotation passed as 3rd IPC arg; main/preload consume it from Task 4) --
+  // -- Export --
 
   async function exportSequence(label, bridgeMethod) {
     if (busy) return; // ignore clicks while an operation is running
     if (frames.length === 0) {
-      alert('No frames loaded. Load a .dds folder first.');
+      toast('No frames loaded. Load a .dds folder first.', 'error');
       return;
     }
 
@@ -296,16 +473,16 @@ window.addEventListener('load', async () => {
       const result = await window.ddsreel[bridgeMethod](orderedFrames, fpsVal, rotate);
       if (result && result.ok) {
         statusText.textContent = `${label} exported successfully.`;
-        alert(`${label} exported successfully to ` + result.output);
+        toast(`${label} exported to ${result.output}`, 'success');
       } else {
         const message = (result && result.error) || 'unknown error';
         statusText.textContent = `${label} export failed.`;
-        alert(`${label} export failed: ` + message);
+        toast(`${label} export failed: ` + message, 'error');
       }
     } catch (err) {
       console.error(`${label} export failed:`, err);
       statusText.textContent = `${label} export failed.`;
-      alert(`${label} export failed: ` + err.message);
+      toast(`${label} export failed: ` + err.message, 'error');
     } finally {
       setBusy(false);
     }
@@ -353,6 +530,7 @@ window.addEventListener('load', async () => {
     const droppedPath = resolveDroppedPath(files && files[0]);
     if (!droppedPath) {
       statusText.textContent = 'Could not resolve the dropped item. Drag a folder from your file manager.';
+      toast('Could not resolve the dropped item', 'error');
       return;
     }
     folderPathInput.value = droppedPath;
@@ -369,6 +547,9 @@ window.addEventListener('load', async () => {
   // -- Event wiring --
 
   loadFolderBtn.addEventListener('click', () => loadFolder(folderPathInput.value.trim()));
+  folderPathInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') loadFolder(folderPathInput.value.trim());
+  });
 
   fpsInput.addEventListener('change', () => getFps());
   fpsInput.addEventListener('keyup', (e) => {
@@ -381,12 +562,64 @@ window.addEventListener('load', async () => {
     updateCanvasPreview();
   });
 
+  zoomSelect.addEventListener('change', () => {
+    zoomMode = zoomSelect.value === 'fit'
+      ? 'fit'
+      : Math.max(1, Math.min(8, parseInt(zoomSelect.value, 10) || 1));
+    updateCanvasPreview();
+  });
+
+  bgModeSelect.addEventListener('change', () => {
+    bgMode = ['letterbox', 'checker', 'dark'].includes(bgModeSelect.value) ? bgModeSelect.value : 'letterbox';
+    updateCanvasPreview();
+  });
+
+  playBtn.addEventListener('click', togglePlayback);
+  transportPlayBtn.addEventListener('click', togglePlayback);
+  stepBackBtn.addEventListener('click', () => step(-1));
+  transportStepBackBtn.addEventListener('click', () => step(-1));
+  stepFwdBtn.addEventListener('click', () => step(1));
+  transportStepFwdBtn.addEventListener('click', () => step(1));
+
+  timeline.addEventListener('input', () => {
+    stopPlayback();
+    selectedPos = clampPos(parseInt(timeline.value, 10) || 0);
+    renderFrames();
+  });
+
   exportMp4Btn.addEventListener('click', () => exportSequence('MP4', 'exportMp4'));
   exportGifBtn.addEventListener('click', () => exportSequence('GIF', 'exportGif'));
 
   window.addEventListener('resize', fitCanvasToWindow);
 
+  // -- Keyboard shortcuts --
+
+  document.addEventListener('keydown', (e) => {
+    const target = e.target || {};
+    const typing = target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA';
+
+    if (e.ctrlKey && !e.shiftKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'o') { e.preventDefault(); loadFolder(folderPathInput.value.trim()); return; }
+      if (k === 'e') { e.preventDefault(); exportSequence('MP4', 'exportMp4'); return; }
+      if (k === 'g') { e.preventDefault(); exportSequence('GIF', 'exportGif'); return; }
+      return;
+    }
+
+    if (typing) return;
+
+    if (e.key === ' ') { e.preventDefault(); togglePlayback(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+    else if (e.key === 'Home') { e.preventDefault(); selectFrame(0); }
+    else if (e.key === 'End') { e.preventDefault(); selectFrame(frames.length - 1); }
+    else if (e.key === 'Delete') {
+      if (frames.length > 0) { e.preventDefault(); removeFrame(selectedPos); }
+    }
+  });
+
   // -- Init --
+  updatePlayButtons();
   renderFrames();
   fitCanvasToWindow();
 });

@@ -10,21 +10,54 @@ DDSReel turns texture-frame sequences from game/graphics assets into playable, s
 
 ## Features
 
-- **Load** a folder of `.dds` files — frames are decoded via ffmpeg and staged as temporary PNGs
-- **Preview** any frame on a fit-to-window canvas with letterboxing; the active frame is highlighted
-- **Reorder** frames by drag-and-drop on the frame strip (export uses the displayed order)
-- **Drop a folder** onto the source panel to load it quickly
-- **Set FPS** (1–120) for playback/export timing
-- **Rotate** the whole sequence `0° / 90° / 180° / 270°` — applied to both the canvas preview and the exported MP4/GIF
-- **Export** to MP4 (H.264, `yuv420p`, even-dimension safe) or animated GIF (two-pass `palettegen`/`paletteuse`)
-- **Dark theme** UI with busy states during load/export and automatic temp-file cleanup
-- **Resilient loading** — corrupt/unreadable frames are skipped with a log entry instead of blocking the whole sequence
+### New UI Layout
+The application now uses a **three-zone desktop-app layout**:
 
-## Requirements
+- **Sidebar (left)**: Source folder panel, playback controls (FPS, rotate, zoom, background mode), and export section
+- **Stage (center)**: Canvas preview, transport bar with play/pause, timeline scrubber, and frame strip with drag-reorder
+- **Statusbar (bottom)**: Loading status, toast notifications, and keyboard shortcuts
 
-- **Node.js** v22+ and npm
-- **[ffmpeg](https://ffmpeg.org/download.html)** available on your `PATH` (used for DDS decoding and MP4/GIF encoding)
-- A folder of `.dds` image sequence frames
+### Enhanced Features
+
+- **Frame playback** — Press **Space** to play/pause the sequence at the selected FPS, or use the ▶ button
+- **Frame stepping** — ←/→ keys or buttons move one frame at a time
+- **Timeline scrubber** — Drag the range input to jump to any frame
+- **Zoom levels** — Fit / 100% / 200% / 400% preview; keyboard shortcuts: `Home` (first frame), `End` (last frame)
+- **Background modes** — Letterbox (default), Checkerboard, Dark
+- **Remove frames** — Select a frame and press **Delete** to remove it from the sequence
+- **Toast notifications** — Non-blocking, auto-dismissing messages replace `alert()`
+
+### File handling
+- **Drag & drop** a folder of `.dds` files onto the drop zone or source panel
+- **Ctrl+O** — Load a folder
+- **Ctrl+E** — Export MP4
+- **Ctrl+G** — Export GIF
+
+### Export
+- **MP4** (H.264, `yuv420p`, even-dimension safe) or **animated GIF** (two-pass `palettegen`/`paletteuse`)
+- Rotation (0° / 90° / 180° / 270°) applied to both preview and export
+- Export uses the **displayed frame order** (reorder via drag-and-drop)
+
+### Keyboard shortcuts (global)
+| Shortcut | Action |
+|----------|--------|
+| `Space` | Play / Pause |
+| `←` / `→` | Previous / Next frame |
+| `Home` | First frame |
+| `End` | Last frame |
+| `Delete` | Remove selected frame |
+| `Ctrl+O` | Load folder |
+| `Ctrl+E` | Export MP4 |
+| `Ctrl+G` | Export GIF |
+| `Enter` (in FPS field) | Apply FPS |
+
+### Security hardening (see SECURITY.md)
+- Content-Security-Policy in `index.html`
+- All renderer image sources validated against the app's temp directory
+- IPC sender trust verification
+- Frame-path escaping containment
+- Busy-state guards
+- Export input clamping
 
 ## Quick start
 
@@ -35,12 +68,6 @@ npm install
 # Start the app (development)
 npm start
 ```
-
-1. Enter a folder path (or drag a folder onto the drop zone) and click **Load Folder**.
-2. Click frames in the strip to preview them on the canvas.
-3. Drag frames to reorder; export uses the displayed order.
-4. Adjust FPS and rotation as needed.
-5. Click **Export MP4** or **Export GIF** and choose where to save.
 
 ## Build a Windows installer
 
@@ -53,7 +80,7 @@ This uses `electron-builder` to produce a Windows NSIS installer:
 - Output: `dist/DDSReelSetup-0.1.0.exe`
 - App icon: `build/icon.png` (configured in `package.json`)
 
-> Note: macOS (`dmg`) and Linux (`AppImage`) targets are configured in `package.json`, but building them should be done on their respective platforms/environments.
+> Note: Building macOS (`dmg`) and Linux (`AppImage`) targets should be done on their respective platforms/environments.
 
 ## Testing
 
@@ -74,35 +101,6 @@ Notes:
 - Multi-surface data beyond the first decoded surface is not split into separate frames.
 - Frames are staged as 8-bit SDR PNGs for preview/export.
 - If a frame cannot be decoded, it is skipped and reported in the load log.
-
-## Project structure
-
-```text
-DDSReel/
-├── build/                 # App icon/assets used by packaging
-├── main/                  # Main-process helpers
-│   ├── decode.js          # DDS discovery + ffmpeg decode to temp PNGs
-│   └── encode.js          # MP4/GIF export + rotation/padding + cleanup
-├── renderer/              # Vanilla JS UI
-│   ├── index.html
-│   ├── index.js
-│   └── style.css
-├── tests/
-│   └── e2e-smoke.js       # End-to-end smoke/integration checks
-├── main.js                # Electron main process + IPC handlers
-├── preload.js             # Safe renderer bridge (contextBridge)
-└── package.json
-```
-
-## Architecture
-
-- **Electron** — main process handles file I/O and ffmpeg subprocesses; renderer handles UI state and preview.
-- **Decode** (`main/decode.js`) — lists `.dds` files (natural sort), decodes frames to temp PNGs, skips corrupt frames.
-- **Encode** (`main/encode.js`) — exports staged PNG sequences to MP4 (`libx264`) or GIF (palette pipeline), applies `transpose` rotation, pads odd dimensions for H.264 compatibility, and cleans temp dirs.
-- **Renderer** (`renderer/index.js`) — drag-drop reorder, rotation state, fit-to-window canvas preview, export wiring, busy states.
-- **IPC** (`preload.js` / `main.js`) — `dds:loadFolder`, `dds:exportMp4`, `dds:exportGif`.
-
-No native C++ addons, no bundler/framework, and no separate build step for app code — just Electron + vanilla JS + ffmpeg.
 
 ## License
 
