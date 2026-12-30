@@ -9,6 +9,15 @@ const os = require('os');
 const PACKAGE_JSON_PATH = path.resolve(__dirname, '..', 'package.json');
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const tempDirs = new Set();
+// Root of every decode-staged temp dir this session (SEC-1). Frame paths
+// coming back from the renderer are validated against this directory in
+// main/validate.js before being copied or handed to ffmpeg.
+let stagedRoot = null;
+
+/** App-owned directory that all staged frame PNGs live under. */
+function getStagedRoot() {
+  return stagedRoot || path.join(os.tmpdir(), 'ddsreel-decoded-none');
+}
 
 /**
  * Natural sort comparison - sorts frame1, frame2, frame10 correctly
@@ -49,6 +58,20 @@ function cleanupTempDirs() {
       console.error('Failed to clean up decode temp dir ' + tempDir + ':', err);
     }
   }
+  stagedRoot = null;
+}
+
+/**
+ * Run `ffmpeg -version` and return true when it exits cleanly.
+ * { windowsHide: true } avoids spawning a visible console host on Windows.
+ */
+function probeFfmpeg(ffmpegPath) {
+  try {
+    execFileSync(ffmpegPath, ['-version'], { stdio: 'ignore', windowsHide: true });
+    return true;
+  } catch (err) {
+    return false;
+  }
 }
 
 /**
@@ -62,7 +85,7 @@ async function decodeFrameToPng(ffmpegPath, ddsPath, pngPath) {
     '-f', 'image2pipe',
     '-vcodec', 'png',
     '-'
-  ]);
+  ], { windowsHide: true });
 
   let stderr = '';
   ffmpeg.stderr.on('data', (data) => {
@@ -124,6 +147,10 @@ async function loadFolder(folderPath) {
   // A new load replaces every previously decoded frame.
   cleanupTempDirs();
 
+  if (typeof folderPath !== 'string' || !folderPath.trim()) {
+    return { ok: false, frames: [], errors: [], error: 'Invalid folder path.' };
+  }
+
   let files;
   try {
     files = fs.readdirSync(folderPath);
@@ -147,11 +174,9 @@ async function loadFolder(folderPath) {
   const ffmpegPath = pkg.ffmpeg || 'ffmpeg';
 
   // Verify ffmpeg is available
-  try {
-    execFileSync(ffmpegPath, ['-version'], { stdio: 'ignore' });
-  } catch (err) {
+  if (!probeFfmpeg(ffmpegPath)) {
     const message = 'ffmpeg was not found. Place ffmpeg on PATH or set "ffmpeg" in package.json.';
-    console.error(message, err);
+    console.error(message);
     return { ok: false, frames: [], errors: [], error: message };
   }
 
@@ -159,6 +184,8 @@ async function loadFolder(folderPath) {
   try {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ddsreel-'));
     tempDirs.add(tempDir);
+    // Realpath: on macOS/Linux the tmpdir itself may be a symlink.
+    stagedRoot = fs.realpathSync(tempDir);
   } catch (err) {
     console.error('Failed to create decode temp dir:', err);
     return { ok: false, frames: [], errors: [], error: 'Failed to create temporary storage: ' + err.message };
@@ -201,4 +228,4 @@ async function loadFolder(folderPath) {
   return { ok: true, frames, errors };
 }
 
-module.exports = { loadFolder, cleanupTempDirs };
+module.exports = { loadFolder, cleanupTempDirs, getStagedRoot };

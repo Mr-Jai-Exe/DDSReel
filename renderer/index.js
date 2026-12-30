@@ -23,13 +23,41 @@ window.addEventListener('load', async () => {
 
   // -- Busy state --
 
+  let busy = false; // SEC-5: re-entry guard for load/export buttons
+
   function setBusy(isBusy, message) {
+    busy = isBusy;
     loadFolderBtn.disabled = isBusy;
     exportMp4Btn.disabled = isBusy;
     exportGifBtn.disabled = isBusy;
     busyOverlay.hidden = !isBusy;
     busyIndicator.hidden = !isBusy;
     if (message !== undefined) statusText.textContent = message;
+  }
+
+  // -- Frame source hardening (SEC-4) --
+
+  /**
+   * The renderer only ever loads frame previews from the app's own decode
+   * temp directory. Only absolute filesystem paths or file: URLs are
+   * accepted as image sources; anything with a URL scheme (http:, https:,
+   * javascript:, data:, ...) or a relative path is rejected. The page CSP
+   * in index.html enforces the same policy at the browser level.
+   */
+  function toFileUrl(p) {
+    const normalized = p.replace(/\\/g, '/');
+    const withSlash = normalized.startsWith('/') ? normalized : '/' + normalized;
+    return encodeURI('file://' + withSlash);
+  }
+
+  function safeFrameSrc(pngPath) {
+    if (typeof pngPath !== 'string' || pngPath.length === 0) return '';
+    if (pngPath.startsWith('file:')) return encodeURI(pngPath);
+    // Reject anything that looks like a URL scheme (http:, javascript:, ...).
+    if (/^[a-z][a-z0-9+.-]*:/i.test(pngPath)) return '';
+    // Accept only UNC (\\host\share), drive letters (C:\), or rooted (/x) paths.
+    if (!/^(\\\\|\/\/|[a-z]:[\\/]|\/)/i.test(pngPath)) return '';
+    return toFileUrl(pngPath);
   }
 
   // -- Frame strip + drag-and-drop reorder --
@@ -57,7 +85,8 @@ window.addEventListener('load', async () => {
       item.dataset.framePos = String(framePos);
 
       const img = document.createElement('img');
-      img.src = frame.pngPath;
+      // SEC-4 defence in depth: file: URLs only — never http:, javascript:, etc.
+      img.src = safeFrameSrc(frame.pngPath);
       img.alt = frame.name;
       img.draggable = false; // let the item, not the thumbnail, be the drag source
       img.width = 64;
@@ -152,13 +181,21 @@ window.addEventListener('load', async () => {
     const frame = frames[orderedIndices[selectedPos]];
     if (!frame) return;
 
+    // Same guard as the thumbnail strip: file: URLs only (SEC-4).
+    const src = safeFrameSrc(frame.pngPath);
+    if (!src) {
+      ctx.fillStyle = '#666';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
     const img = new Image();
     img.onload = () => drawLetterboxed(img);
     img.onerror = () => {
       ctx.fillStyle = '#666';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     };
-    img.src = frame.pngPath;
+    img.src = src;
   }
 
   /** Draw img centered in the canvas, letterboxed, with the current rotation applied. */
@@ -197,6 +234,7 @@ window.addEventListener('load', async () => {
   // -- Load folder --
 
   async function loadFolder(folderPath) {
+    if (busy) return; // ignore re-entrant loads while an operation is running
     if (!folderPath) {
       statusText.textContent = 'Enter a folder path first.';
       return;
@@ -245,6 +283,7 @@ window.addEventListener('load', async () => {
   // -- Export (rotation passed as 3rd IPC arg; main/preload consume it from Task 4) --
 
   async function exportSequence(label, bridgeMethod) {
+    if (busy) return; // ignore clicks while an operation is running
     if (frames.length === 0) {
       alert('No frames loaded. Load a .dds folder first.');
       return;

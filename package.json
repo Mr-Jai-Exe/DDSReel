@@ -1,6 +1,6 @@
 {
   "name": "ddsreel",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Load .dds frame sequences, preview, reorder, and export to MP4/GIF via ffmpeg.",
   "main": "main.js",
   "license": "MIT",

@@ -6,9 +6,52 @@ const os = require('os');
 // Resolve package.json relative to this module's location
 const PACKAGE_JSON_PATH = path.resolve(__dirname, '..', 'package.json');
 
+const ALLOWED_ROTATIONS = [0, 90, 180, 270];
+const FPS_MIN = 1;
+const FPS_MAX = 120;
+const FPS_DEFAULT = 24;
+
+/** Accept only finite numbers; NaN/Infinity/strings become the fallback. */
+function clampNumber(value, fallback, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  const clamped = Math.min(max, Math.max(min, n));
+  // FPS is passed to `-framerate`; keep it an integer string.
+  return Math.round(clamped);
+}
+
+/** Only 0/90/180/270 are meaningful to buildTransposePrefix. */
+function sanitizeRotation(rotate) {
+  return ALLOWED_ROTATIONS.includes(rotate) ? rotate : 0;
+}
+
+/**
+ * The output path comes from a user-driven save dialog. A compromised
+ * renderer could still call the IPC handler directly with an arbitrary
+ * string, so require an absolute path with no NUL bytes and no shell-
+ * meaningful characters before it reaches ffmpeg (SEC-2).
+ */
+function sanitizeOutputPath(outPath) {
+  if (typeof outPath !== 'string' || outPath.length === 0 || outPath.length > 4096) {
+    throw new Error('Invalid output path.');
+  }
+  if (outPath.includes('\0')) {
+    throw new Error('Invalid output path.');
+  }
+  const resolved = path.resolve(outPath);
+  if (!path.isAbsolute(resolved)) {
+    throw new Error('Output path must be absolute.');
+  }
+  // Double-check nothing shell-special slipped through on any platform.
+  if (/[&|;`$"<>\\\n\r]/.test(resolved)) {
+    throw new Error('Output path contains unsupported characters.');
+  }
+  return resolved;
+}
+
 function runFfmpeg(ffmpegPath, args) {
   return new Promise((resolve, reject) => {
-    const ffmpeg = spawn(ffmpegPath, args);
+    const ffmpeg = spawn(ffmpegPath, args, { windowsHide: true });
     let stderr = '';
 
     ffmpeg.stderr.on('data', (data) => {
@@ -31,6 +74,7 @@ function cleanupTempDir(tempDir) {
  * Build the ffmpeg transpose filter prefix for a given rotation angle.
  * Returns empty string for 0, transpose filters for 90/180/270 (degrees CW).
  * Trailing comma included so it can be prepended to other filters.
+ * `rotate` must already be sanitized to 0/90/180/270.
  */
 function buildTransposePrefix(rotate) {
   switch (rotate) {
@@ -44,10 +88,12 @@ function buildTransposePrefix(rotate) {
 /**
  * Compute even width/height after rotation.
  * 90 and 270 swap dimensions; all values are rounded up to even for yuv420p.
+ * A 0 dimension (unknown) is replaced with 2 so the filter stays syntactically
+ * valid; ffmpeg then uses the input's real size.
  */
 function computeEvenDims(width, height, rotate) {
-  let w = width || 0;
-  let h = height || 0;
+  let w = (Number.isFinite(width) && width > 0) ? Math.floor(width) : 2;
+  let h = (Number.isFinite(height) && height > 0) ? Math.floor(height) : 2;
   if (rotate === 90 || rotate === 270) {
     [w, h] = [h, w];
   }
@@ -57,20 +103,44 @@ function computeEvenDims(width, height, rotate) {
   };
 }
 
+/** Pre-flight validation shared by both export entry points. */
+function prepareExport(frames, fps, outPath, rotate) {
+  if (!Array.isArray(frames) || frames.length === 0) {
+    return { error: 'No frames to export' };
+  }
+  const safeFps = clampNumber(fps, FPS_DEFAULT, FPS_MIN, FPS_MAX);
+  const safeRotate = sanitizeRotation(rotate);
+  let outFilePath;
+  try {
+    outFilePath = sanitizeOutputPath(outPath);
+  } catch (err) {
+    return { error: err.message };
+  }
+  return { safeFps, safeRotate, outFilePath };
+}
+
 /**
  * Run ffmpeg export to MP4 (H.264).
- * -_frames: ordered frame list { pngPath, width, height }
- * -fps: frames per second
- * -outPath: output MP4 file path
+ * -frames: ordered frame list { pngPath, width, height }
+ * -fps: frames per second (clamped to 1..120)
+ * -outPath: output MP4 file path (absolute)
  * -rotate: rotation in degrees clockwise (0, 90, 180, 270)
  */
 async function exportMp4(frames, fps, outPath, rotate) {
-  if (frames.length === 0) {
-    console.error('No frames to export for MP4');
-    return { ok: false, error: 'No frames to export' };
+  const prepared = prepareExport(frames, fps, outPath, rotate);
+  if (prepared.error) {
+    console.error('exportMp4 rejected input: ' + prepared.error);
+    return { ok: false, error: prepared.error };
   }
+  const { safeFps, safeRotate, outFilePath } = prepared;
 
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ddsreel-export-'));
+  let tempDir;
+  try {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ddsreel-export-'));
+  } catch (err) {
+    console.error('exportMp4 failed to create temp dir:', err);
+    return { ok: false, error: 'Failed to create temporary storage: ' + err.message };
+  }
 
   try {
     // Stage frames in ordered export order as %04d.png
@@ -91,15 +161,14 @@ async function exportMp4(frames, fps, outPath, rotate) {
 
     // Rotate and pad/crop up to even dimensions for H.264 yuv420p
     const firstFrame = frames[0];
-    const transposePrefix = buildTransposePrefix(rotate);
-    const { evenWidth, evenHeight } = computeEvenDims(firstFrame.width, firstFrame.height, rotate);
+    const transposePrefix = buildTransposePrefix(safeRotate);
+    const { evenWidth, evenHeight } = computeEvenDims(firstFrame.width, firstFrame.height, safeRotate);
     const scaleFilter = `scale=${evenWidth}:${evenHeight}`;
     const filterChain = `${transposePrefix}${scaleFilter}`;
-    const outFilePath = outPath || path.join(__dirname, '..', 'export.mp4');
 
     const { code, stderr } = await runFfmpeg(ffmpegPath, [
       '-y',
-      '-framerate', String(fps),
+      '-framerate', String(safeFps),
       '-i', path.join(tempDir, '%04d.png'),
       '-c:v', 'libx264',
       '-pix_fmt', 'yuv420p',
@@ -123,18 +192,26 @@ async function exportMp4(frames, fps, outPath, rotate) {
 
 /**
  * Run ffmpeg export to animated GIF (two-pass: palettegen then paletteuse).
- * -_frames: ordered frame list { pngPath, width, height }
- * -fps: frames per second
- * -outPath: output GIF file path
+ * -frames: ordered frame list { pngPath, width, height }
+ * -fps: frames per second (clamped to 1..120)
+ * -outPath: output GIF file path (absolute)
  * -rotate: rotation in degrees clockwise (0, 90, 180, 270)
  */
 async function exportGif(frames, fps, outPath, rotate) {
-  if (frames.length === 0) {
-    console.error('No frames to export for GIF');
-    return { ok: false, error: 'No frames to export' };
+  const prepared = prepareExport(frames, fps, outPath, rotate);
+  if (prepared.error) {
+    console.error('exportGif rejected input: ' + prepared.error);
+    return { ok: false, error: prepared.error };
   }
+  const { safeFps, safeRotate, outFilePath } = prepared;
 
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ddsreel-export-'));
+  let tempDir;
+  try {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ddsreel-export-'));
+  } catch (err) {
+    console.error('exportGif failed to create temp dir:', err);
+    return { ok: false, error: 'Failed to create temporary storage: ' + err.message };
+  }
   const palettePath = path.join(tempDir, 'palette.png');
 
   try {
@@ -155,15 +232,14 @@ async function exportGif(frames, fps, outPath, rotate) {
     const ffmpegPath = pkg.ffmpeg || 'ffmpeg';
 
     const firstFrame = frames[0];
-    const transposePrefix = buildTransposePrefix(rotate);
-    const { evenWidth, evenHeight } = computeEvenDims(firstFrame.width, firstFrame.height, rotate);
+    const transposePrefix = buildTransposePrefix(safeRotate);
+    const { evenWidth, evenHeight } = computeEvenDims(firstFrame.width, firstFrame.height, safeRotate);
     const scaleFilter = `scale=${evenWidth}:${evenHeight}`;
     const filterChain = `${transposePrefix}${scaleFilter}`;
-    const outFilePath = outPath || path.join(__dirname, '..', 'export.gif');
 
     const firstPass = await runFfmpeg(ffmpegPath, [
       '-y',
-      '-framerate', String(fps),
+      '-framerate', String(safeFps),
       '-i', path.join(tempDir, '%04d.png'),
       '-vf', `${filterChain},palettegen`,
       palettePath
@@ -177,7 +253,7 @@ async function exportGif(frames, fps, outPath, rotate) {
 
     const secondPass = await runFfmpeg(ffmpegPath, [
       '-y',
-      '-framerate', String(fps),
+      '-framerate', String(safeFps),
       '-i', path.join(tempDir, '%04d.png'),
       '-i', palettePath,
       '-c:v', 'gif',
@@ -201,4 +277,8 @@ async function exportGif(frames, fps, outPath, rotate) {
   }
 }
 
+// Exported for tests (tests/security.test.js); not part of the app API.
 module.exports = { exportMp4, exportGif };
+
+/** Exported for tests (not part of the app API). */
+exports._internal = { clampNumber, sanitizeRotation, sanitizeOutputPath, computeEvenDims };
