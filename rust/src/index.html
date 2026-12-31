@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:; font-src 'self'; connect-src 'self';">
+    <title>DDSReel</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app">
+        <!-- Header/Toolbar -->
+        <header class="toolbar">
+            <div class="toolbar-left">
+                <h1 class="app-title">DDSReel</h1>
+            </div>
+            <div class="toolbar-center">
+                <div class="path-row">
+                    <input type="text" id="folderPath" placeholder="Enter folder path or click Browse…" autocomplete="off" spellcheck="false">
+                    <button id="loadFolder" title="Load folder (Ctrl+O)">Load</button>
+                    <button id="browseFolder" title="Browse for folder (Ctrl+L)">Browse…</button>
+                </div>
+            </div>
+            <div class="toolbar-right">
+                <label class="compact-label">
+                    FPS
+                    <input type="number" id="fps" value="24" min="1" max="120" step="1" title="Frames per second">
+                </label>
+                <label class="compact-label">
+                    Rotation
+                    <select id="rotate" title="Rotation">
+                        <option value="0">0°</option>
+                        <option value="90">90°</option>
+                        <option value="180">180°</option>
+                        <option value="270">270°</option>
+                    </select>
+                </label>
+                <button id="export-mp4" title="Export MP4 (Ctrl+E)">Export MP4</button>
+                <button id="export-gif" title="Export GIF (Ctrl+G)">Export GIF</button>
+            </div>
+        </header>
+
+        <!-- Main content area -->
+        <main class="main-content">
+            <!-- Sidebar: Frame strip -->
+            <aside class="sidebar" role="complementary" aria-label="Frame sequence">
+                <div class="drop-zone" id="dropZone" aria-live="polite">
+                    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+                    <span>Drop .dds folder here</span>
+                </div>
+                <div id="frame-list" class="frame-list" role="list" aria-label="Frames"></div>
+            </aside>
+
+            <!-- Stage: Preview canvas -->
+            <section class="stage" role="main" aria-label="Preview">
+                <div class="canvas-container">
+                    <canvas id="preview" aria-label="Frame preview"></canvas>
+                    <div class="busy-overlay hidden" aria-live="polite" aria-busy="true">
+                        <div class="busy-indicator"></div>
+                    </div>
+                </div>
+                
+                <!-- Transport controls -->
+                <div class="transport" role="group" aria-label="Playback controls">
+                    <button id="transport-step-back" title="Previous frame (←)" aria-label="Previous frame">⏮</button>
+                    <button id="transport-play" title="Play/Pause (Space)" aria-label="Play">▶</button>
+                    <button id="transport-step-fwd" title="Next frame (→)" aria-label="Next frame">⏭</button>
+                    <div class="transport-divider" aria-hidden="true"></div>
+                    <span id="transport-counter" class="transport-counter" aria-live="polite">0 / 0</span>
+                    <input type="range" id="timeline" min="0" max="0" value="0" aria-label="Timeline">
+                </div>
+                
+                <!-- View controls -->
+                <div class="view-controls">
+                    <label class="compact-label">
+                        Zoom
+                        <select id="zoom">
+                            <option value="fit">Fit</option>
+                            <option value="1">100%</option>
+                            <option value="2">200%</option>
+                            <option value="4">400%</option>
+                        </select>
+                    </label>
+                    <label class="compact-label">
+                        Background
+                        <select id="bg-mode">
+                            <option value="letterbox">Letterbox</option>
+                            <option value="checker">Checkerboard</option>
+                            <option value="dark">Dark</option>
+                        </select>
+                    </label>
+                </div>
+            </section>
+        </main>
+
+        <!-- Status bar -->
+        <footer class="statusbar">
+            <span id="status" class="status-text">Ready</span>
+            <span id="frame-summary" class="frame-summary">No folder loaded</span>
+        </footer>
+
+        <!-- Toast container -->
+        <div id="toast-host" class="toast-host" aria-live="polite" aria-atomic="true"></div>
+    </div>
+
+    <script type="module" src="main.js"></script>
+</body>
+</html>

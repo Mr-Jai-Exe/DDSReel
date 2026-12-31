@@ -1,0 +1,18 @@
+[package]
+name = "dda"
+version = "0.1.0"
+edition = "2024"
+description = "DDS decoding for DDSReel"
+license = "MIT"
+
+[dependencies]
+image = { workspace = true }
+ddsfile = { workspace = true }
+image_dds = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+natord = { workspace = true }
+tokio = { workspace = true }
+tempfile = { workspace = true }
+uuid = { workspace = true }

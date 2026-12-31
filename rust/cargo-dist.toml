@@ -1,0 +1,31 @@
+[workspace.metadata.cargo-dist]
+description = "DDSReel - DDS frame sequence player and exporter"
+
+[workspace.metadata.cargo-dist.dists.ddsreel]
+targets = [
+  "x86_64-pc-windows-msvc",
+]
+
+# Installer configuration
+[workspace.metadata.cargo-dist.dists.ddsreel.artifacts]
+windows = { msi = true, zip = true }
+
+# Homebrew/Linux packages (optional)
+# [workspace.metadata.cargo-dist.dists.ddsreel.artifacts]
+# macos = { universal = true, pkg = true, tarball = true }
+# linux = { appimage = true, deb = true }
+
+# CI/CD settings
+[workspace.metadata.cargo-dist.dists.ddsreel.ci]
+upload = "releases"
+
+# Release notes
+[workspace.metadata.cargo-dist.dists.ddsreel.includes]
+files = [
+  "README.md",
+  "LICENSE",
+]
+
+# Version bumping
+[workspace.metadata.cargo-dist.version]
+tag-prefix = "v"

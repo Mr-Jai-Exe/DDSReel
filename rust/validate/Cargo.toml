@@ -1,0 +1,13 @@
+[package]
+name = "validate"
+version = "0.1.0"
+edition = "2024"
+description = "Path validation for DDSReel"
+license = "MIT"
+
+[dependencies]
+thiserror = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

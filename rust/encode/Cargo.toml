@@ -1,0 +1,12 @@
+[package]
+name = "encode"
+version = "0.1.0"
+edition = "2024"
+description = "MP4/GIF encoding for DDSReel"
+license = "MIT"
+
+[dependencies]
+thiserror = { workspace = true }
+serde = { workspace = true }
+tempfile = { workspace = true }
+tracing = { workspace = true }
