@@ -8,61 +8,97 @@ A cross-platform desktop application for loading, previewing, sequencing, and ex
 
 DDSReel turns texture-frame sequences from game/graphics assets into playable, shareable video without converting each frame by hand.
 
-## Features
+## Implementations
 
-### New UI Layout
-The application now uses a **three-zone desktop-app layout**:
+This repository contains two implementations:
 
-- **Sidebar (left)**: Source folder panel, playback controls (FPS, rotate, zoom, background mode), and export section
-- **Stage (center)**: Canvas preview, transport bar with play/pause, timeline scrubber, and frame strip with drag-reorder
-- **Statusbar (bottom)**: Loading status, toast notifications, and keyboard shortcuts
+| Version | Location | Runtime | Binary Size | Startup | Status |
+|---------|----------|---------|-------------|---------|--------|
+| **Electron (original)** | `/` (root) | Electron + Node.js | ~100 MB | ~3-5 s | Stable |
+| **Rust/Tauri (new)** | `/rust` | Tauri 2 + Rust | **~7 MB** | **<1 s** | **Recommended** |
 
-### Enhanced Features
+The Rust/Tauri port was created to achieve dramatically smaller install size and faster startup while maintaining feature parity.
 
-- **Frame playback** — Press **Space** to play/pause the sequence at the selected FPS, or use the ▶ button
-- **Frame stepping** — ←/→ keys or buttons move one frame at a time
-- **Timeline scrubber** — Drag the range input to jump to any frame
-- **Zoom levels** — Fit / 100% / 200% / 400% preview; keyboard shortcuts: `Home` (first frame), `End` (last frame)
-- **Background modes** — Letterbox (default), Checkerboard, Dark
-- **Remove frames** — Select a frame and press **Delete** to remove it from the sequence
-- **Toast notifications** — Non-blocking, auto-dismissing messages replace `alert()`
+---
 
-### File handling
-- **Drag & drop** a folder of `.dds` files onto the drop zone or source panel
-- **Browse…** button opens the native folder picker (no typing paths by hand)
-- **Ctrl+L** — Open the folder picker
-- **Ctrl+O** — Load a folder
-- **Ctrl+E** — Export MP4
-- **Ctrl+G** — Export GIF
+## Rust/Tauri Version (Recommended)
 
-### Export
-- **MP4** (H.264, `yuv420p`, even-dimension safe) or **animated GIF** (two-pass `palettegen`/`paletteuse`)
-- Rotation (0° / 90° / 180° / 270°) applied to both preview and export
-- Export uses the **displayed frame order** (reorder via drag-and-drop)
+### Features
+All Electron features preserved:
+- Folder loading, native folder picker, drag & drop
+- Frame preview with zoom (fit / 100% / 200% / 400%), background modes (letterbox, checkerboard, dark)
+- Playback controls: Space (play/pause), ←/→ (step), timeline scrubber, Home/End
+- Drag-reorder frames, Delete to remove frames
+- MP4 (H.264, yuv420p) and GIF (two-pass palettegen/paletteuse) export with rotation
+- Keyboard shortcuts: Ctrl+O (load), Ctrl+L (browse), Ctrl+E (MP4), Ctrl+G (GIF)
 
-### Keyboard shortcuts (global)
-| Shortcut | Action |
-|----------|--------|
-| `Space` | Play / Pause |
-| `←` / `→` | Previous / Next frame |
-| `Home` | First frame |
-| `End` | Last frame |
-| `Delete` | Remove selected frame |
-| `Ctrl+O` | Load folder |
-| `Ctrl+L` | Open folder picker (Browse…) |
-| `Ctrl+E` | Export MP4 |
-| `Ctrl+G` | Export GIF |
-| `Enter` (in FPS field) | Apply FPS |
+### Security hardening (see `rust/SECURITY.md`)
+- Content-Security-Policy with asset protocol for safe local image loading
+- All renderer image sources validated via Tauri's `convertFileSrc()` (asset: URLs only)
+- Frame-path escaping containment: only absolute paths from the app's decode temp directory
+- Busy-state guards on load/export buttons
+- Export input clamping (FPS 1-120, rotation 0/90/180/270)
+- Capability-based permissions (dialog, fs, shell, process)
 
-### Security hardening (see SECURITY.md)
-- Content-Security-Policy in `index.html`
-- All renderer image sources validated against the app's temp directory
-- IPC sender trust verification
-- Frame-path escaping containment
-- Busy-state guards
-- Export input clamping
+### Quick start (Rust/Tauri)
 
-## Quick start
+```bash
+cd rust
+
+# Install Rust if needed: https://rustup.rs
+
+# Development (hot reload)
+cargo tauri dev
+
+# Release build (produces app.exe, MSI, NSIS installer)
+cargo tauri build
+```
+
+**Build outputs** (in `target/release/bundle/`):
+- `app.exe` — standalone executable (~7 MB)
+- `DDSReel_0.1.0_x64_en-US.msi` — Windows Installer (~3.3 MB)
+- `DDSReel_0.1.0_x64-setup.exe` — NSIS installer (~2.3 MB)
+
+### Requirements
+- **Rust** 1.75+ (edition 2024)
+- **Node.js** 18+ (for Vite frontend build)
+- **FFmpeg** in PATH (for MP4/GIF export)
+- Windows 10+ (tested)
+
+### Architecture
+```
+rust/
+├── Cargo.toml              # Workspace root
+├── src-tauri/              # Tauri application
+│   ├── Cargo.toml
+│   ├── tauri.conf.json
+│   ├── capabilities/       # Permission manifests
+│   ├── icons/              # App icons
+│   └── src/
+│       ├── main.rs         # Entry point
+│       └── lib.rs          # Tauri commands (dds_load_folder, export_mp4_cmd, ...)
+├── src/                    # Frontend (Vite + vanilla JS)
+│   ├── index.html
+│   ├── style.css
+│   └── main.js             # Tauri invoke API, native drag-drop, asset: URLs
+├── dda/                    # DDS decoding crate (ddsfile + image_dds)
+├── encode/                 # FFmpeg wrapper for MP4/GIF export
+└── validate/               # Path validation & sanitization
+```
+
+### How it works
+1. **Load folder** → `dds_load_folder` command decodes all `.dds` frames to PNG in `AppData\DDSReel\decode-<uuid>\`
+2. **Preview** → Frontend receives frame `path` strings, converts to `asset:` URLs via `convertFileSrc()` (served by Tauri's asset protocol)
+3. **Export** → `export_mp4_cmd` / `export_gif_cmd` show native save dialog, invoke FFmpeg subprocess with ordered frame paths
+
+---
+
+## Electron Version (Legacy)
+
+### Features
+Same feature set as the Rust version, implemented in Electron.
+
+### Quick start
 
 ```bash
 # Install dependencies
@@ -72,38 +108,38 @@ npm install
 npm start
 ```
 
-## Build a Windows installer
+### Build a Windows installer
 
 ```bash
 npm run dist
 ```
 
-This uses `electron-builder` to produce a Windows NSIS installer:
+Output: `dist/DDSReelSetup-0.1.0.exe` (uses `electron-builder`)
 
-- Output: `dist/DDSReelSetup-0.1.0.exe`
-- App icon: `build/icon.png` (configured in `package.json`)
-
-> Note: Building macOS (`dmg`) and Linux (`AppImage`) targets should be done on their respective platforms/environments.
-
-## Testing
-
-Run the end-to-end smoke test (requires ffmpeg and a folder containing `.dds` files):
-
+### Testing
 ```bash
 npm test -- /path/to/your/dds/folder
 ```
 
-The smoke test covers folder loading, renderer/IPC integration (reorder, rotate, export args), MP4/GIF export, rotation handling, and temp-directory cleanup.
+Smoke test covers folder loading, renderer/IPC integration (reorder, rotate, export args), MP4/GIF export, rotation handling, and temp-directory cleanup.
 
-## Supported DDS formats
+---
 
-DDSReel relies on ffmpeg's built-in DDS decoder, so formats ffmpeg can decode are supported, including common uncompressed RGB/RGBA and compressed formats such as DXT1/3/5 (BC1/2/3), BC4/5, BC6H, and BC7.
+## Supported DDS Formats
+
+Both versions rely on the underlying decoder:
+- **Electron**: ffmpeg's built-in DDS decoder
+- **Rust**: `ddsfile` + `image_dds` crates
+
+Supported: common uncompressed RGB/RGBA and compressed formats — DXT1/3/5 (BC1/2/3), BC4/5, BC6H, BC7.
 
 Notes:
-- Each `.dds` file contributes **one** timeline frame.
-- Multi-surface data beyond the first decoded surface is not split into separate frames.
-- Frames are staged as 8-bit SDR PNGs for preview/export.
-- If a frame cannot be decoded, it is skipped and reported in the load log.
+- Each `.dds` file = one timeline frame
+- Multi-surface data beyond the first decoded surface is not split
+- Frames staged as 8-bit SDR PNGs for preview/export
+- Undecodable frames are skipped and reported
+
+---
 
 ## License
 
